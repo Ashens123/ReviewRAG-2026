@@ -1,0 +1,27 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: java-gateway
+
+  ai:
+    # ---- 大模型接入（Spring AI，OpenAI 兼容接口）----
+    # 未设置 OPENAI_API_KEY 时使用占位 Key，保证服务可以正常启动；
+    # 实际调用大模型前必须配置真实 Key。
+    openai:
+      api-key: ${OPENAI_API_KEY:change-me-before-llm-calls}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      chat:
+        options:
+          model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
+
+    # ---- MCP Client 骨架（连接 python-mcp-server）----
+    # 后续阶段启用：先启动 Python MCP Server，再取消下方注释。
+    # mcp:
+    #   client:
+    #     connections:
+    #       servers:
+    #         python-mcp-server:
+    #           sse:
+    #             url: http://localhost:8000/mcp/sse
