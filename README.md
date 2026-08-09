@@ -60,6 +60,7 @@ uvicorn main:app --reload --port 8000
   `text_content`（Markdown）、`page_number`（整型）、`bounding_box`（`[x_min, y_min, x_max, y_max]` 浮点数组）。
 - 已注册工具 `index_document`：文档解析 → FlagEmbedding 向量化 → 写入 Milvus（集合 `review_documents`）。
 - 已注册工具 `search_documents`：语义检索，从 Milvus 召回与问题最相关的文档片段。
+- 端到端链路测试：`python tests/e2e_pipeline_test.py`（自动使用轻量模型与独立测试集合，需 Milvus 已启动）。
 
 向量化 / Milvus 相关配置通过环境变量调整（均有默认值）：
 `MILVUS_URI`（默认 `http://localhost:19530`）、`EMBEDDING_MODEL`（默认 `BAAI/bge-m3`）、
