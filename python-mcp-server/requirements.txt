@@ -2,8 +2,8 @@
 fastapi>=0.115
 uvicorn>=0.34
 
-# ---- MCP 官方 SDK（提供 FastMCP）----
-mcp>=1.2.0
+# ---- MCP 官方 SDK（提供 FastMCP；2.x 已拆分 FastMCP，故锁定 1.x）----
+mcp>=1.2.0,<2.0.0
 
 # ---- 向量数据库与 Embedding（后续阶段使用）----
 pymilvus[model]>=2.5.0

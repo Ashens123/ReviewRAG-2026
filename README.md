@@ -2,6 +2,8 @@
 
 基于大模型（LLM）与 MCP 的校园复习智能辅导系统，采用 Monorepo（单体仓库）组织：
 
+远程仓库：<https://github.com/Ashens123/ReviewRAG-2026>
+
 | 目录 / 文件 | 说明 |
 | --- | --- |
 | `docker-compose.yml` | 一键拉起 Milvus（含 etcd、MinIO）与 MySQL 8.0 |
@@ -53,6 +55,12 @@ uvicorn main:app --reload --port 8000
 - MCP（SSE）端点：http://localhost:8000/mcp/sse
 - 已注册工具 `parse_document`（Mock），返回 JSON 三字段：
   `text_content`（Markdown）、`page_number`（整型）、`bounding_box`（`[x_min, y_min, x_max, y_max]` 浮点数组）。
+- 已注册工具 `index_document`：文档解析 → FlagEmbedding 向量化 → 写入 Milvus（集合 `review_documents`）。
+- 已注册工具 `search_documents`：语义检索，从 Milvus 召回与问题最相关的文档片段。
+
+向量化 / Milvus 相关配置通过环境变量调整（均有默认值）：
+`MILVUS_URI`（默认 `http://localhost:19530`）、`EMBEDDING_MODEL`（默认 `BAAI/bge-m3`）、
+`EMBEDDING_DEVICE`（默认 `cpu`）。首次调用向量化工具时会自动下载模型，请耐心等待。
 
 ## 三、启动 Java Gateway
 
@@ -74,8 +82,11 @@ $env:OPENAI_API_KEY = "sk-..."
 
 后续在 `java-gateway/src/main/resources/application.yml` 中启用 MCP Client 配置，即可连接 Python MCP Server。
 
+基础可用端点：`GET /api/ping`（返回服务状态与时间戳），用于快速验证网关是否正常运行。
+
 ## 四、后续规划
 
 1. Python 算力层：真实文档解析 → FlagEmbedding 向量化 → 写入 / 检索 Milvus。
+   （向量化与 Milvus 读写骨架已完成，待接入真实解析管线。）
 2. Java 网关：会话编排、大模型调用，并通过 MCP 调用 Python 工具。
 3. 业务数据：基于 MySQL 存储用户、课程、知识点等结构化数据。

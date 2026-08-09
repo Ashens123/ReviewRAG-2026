@@ -8,6 +8,10 @@ venv/
 # Java / Maven
 java-gateway/target/
 
+# 本地密钥与 Maven 依赖缓存（不提交）
+.keys/
+.m2/
+
 # IDE
 .idea/
 .vscode/
