@@ -89,7 +89,8 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
     ports:
-      - "3306:3306"
+      # 本机若已有 MySQL 占用 3306，宿主机映射到 3307（容器内仍为 3306）
+      - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:

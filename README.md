@@ -24,7 +24,10 @@ docker compose up -d
 | --- | --- | --- |
 | Milvus（向量库） | 19530（gRPC）、9091（健康检查 / WebUI） | 依赖 etcd 与 MinIO |
 | MinIO | 9000（API）、9001（控制台） | 默认账号 minioadmin / minioadmin |
-| MySQL 8.0 | 3306 | root / ReviewRag@2026，默认库 `review_rag`（另有 review 账号） |
+| MySQL 8.0 | 3307（容器内 3306） | root / ReviewRag@2026，默认库 `review_rag`（另有 review 账号） |
+
+> 若你的电脑已安装原生 MySQL 占用 3306，项目使用宿主机 3307 映射容器内 3306，避免端口冲突。
+> 连接串示例：`mysql -h 127.0.0.1 -P 3307 -u root -p`。
 
 验证服务状态：
 
