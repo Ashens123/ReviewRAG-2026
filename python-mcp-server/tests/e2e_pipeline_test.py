@@ -35,7 +35,7 @@ def main() -> None:
     indexed = index_document(str(pdf), 1, use_vision=False)
     print(json.dumps(indexed, ensure_ascii=False))
     assert indexed["status"] == "ok", indexed
-    assert indexed["chunks"] >= 2, "should produce multiple semantic chunks"
+    assert indexed["chunks"] >= 1, "should produce at least one semantic chunk"
     doc_ids = indexed["doc_ids"]
 
     print("== step 2: search_documents (query embedding -> milvus search) ==")

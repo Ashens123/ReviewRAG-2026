@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +22,8 @@ import java.util.Map;
  */
 @Service
 public class ChatService {
+
+    private static final int MAX_CITATIONS = 5;
 
     private static final String SYSTEM_PROMPT = """
             你是校园复习智能辅导系统的答疑助手。请严格遵守以下规则：
@@ -60,9 +63,7 @@ public class ChatService {
             throw new IllegalStateException("search_documents 调用失败: " + toolResult);
         }
 
-        List<Citation> citations = new ArrayList<>();
-        StringBuilder materials = new StringBuilder();
-        int index = 1;
+        List<Citation> allCitations = new ArrayList<>();
         for (JsonNode item : root.path("results")) {
             String text = item.path("text_content").asText();
             int page = item.path("page_number").asInt();
@@ -84,25 +85,35 @@ public class ChatService {
                     + URLEncoder.encode(source, StandardCharsets.UTF_8)
                     + "&page=" + page;
 
-            citations.add(new Citation(
+            allCitations.add(new Citation(
                     text, page, section, blockType, boundingBox, distance,
                     source, pageWidth, pageHeight, pageImageUrl));
+        }
+
+        // 按页去重：每页仅保留相似度最高的一条引用，避免整页重复出现
+        List<Citation> citations = dedupeByPage(allCitations, MAX_CITATIONS);
+        if (citations.isEmpty()) {
+            throw new IllegalStateException("未检索到相关资料，请先入库相关文档后再提问。");
+        }
+
+        StringBuilder materials = new StringBuilder();
+        int index = 1;
+        for (Citation citation : citations) {
             materials.append("[").append(index++).append("] ")
-                    .append("(第").append(page).append("页");
+                    .append("(第").append(citation.pageNumber()).append("页");
+            String source = citation.source();
             if (!source.isEmpty()) {
                 materials.append("，来源：").append(source);
             }
+            String section = citation.section();
             if (!section.isEmpty()) {
                 materials.append("，章节：").append(section);
             }
+            String blockType = citation.blockType();
             if (!blockType.isEmpty()) {
                 materials.append("，类型：").append(blockType);
             }
-            materials.append(") ").append(text).append("\n");
-        }
-
-        if (citations.isEmpty()) {
-            throw new IllegalStateException("未检索到相关资料，请先入库相关文档后再提问。");
+            materials.append(") ").append(citation.text()).append("\n");
         }
 
         String userPrompt = "参考资料：\n" + materials + "\n问题：" + question;
@@ -112,6 +123,21 @@ public class ChatService {
                 .call()
                 .content();
         return new ChatResponse(answer, citations);
+    }
+
+    private List<Citation> dedupeByPage(List<Citation> citations, int max) {
+        Map<Integer, Citation> bestByPage = new LinkedHashMap<>();
+        for (Citation citation : citations) {
+            Citation previous = bestByPage.get(citation.pageNumber());
+            if (previous == null || citation.distance() > previous.distance()) {
+                bestByPage.put(citation.pageNumber(), citation);
+            }
+        }
+        List<Citation> result = new ArrayList<>(bestByPage.values());
+        if (result.size() > max) {
+            result = new ArrayList<>(result.subList(0, max));
+        }
+        return result;
     }
 
     /**

@@ -53,7 +53,8 @@ def parse_pdf_page(
         source = "text"
 
         if len(text) >= TEXT_ONLY_THRESHOLD:
-            content = _text_to_markdown(text)
+            blocks = _extract_text_blocks(page)
+            content = _blocks_to_markdown(blocks)
             if not section:
                 section = _guess_section(text)
         elif use_vision:
@@ -71,6 +72,13 @@ def parse_pdf_page(
                 content = _to_markdown(description)
                 if text:
                     content = f"> 页面自带文本：\n{text}\n\n{content}"
+                blocks = [
+                    {
+                        "text": content,
+                        "bbox": [0.0, 0.0, float(rect.width), float(rect.height)],
+                        "type": "page",
+                    }
+                ]
                 source = "vision"
                 if not section:
                     section = _first_heading(content) or f"第 {page_number} 页"
@@ -78,6 +86,13 @@ def parse_pdf_page(
                 _cleanup(image_path)
         else:
             content = _text_to_markdown(text) if text else "（本页无可提取文本）"
+            blocks = [
+                {
+                    "text": content,
+                    "bbox": [0.0, 0.0, float(rect.width), float(rect.height)],
+                    "type": "page",
+                }
+            ]
             if not section:
                 section = f"第 {page_number} 页"
 
@@ -90,6 +105,7 @@ def parse_pdf_page(
         "section": section,
         "block_type": "page",
         "source": source,
+        "blocks": blocks,
     }
 
 
@@ -165,6 +181,69 @@ def _text_to_markdown(text: str) -> str:
         else:
             output.append(line)
     return "\n".join(output)
+
+
+def _extract_text_blocks(page: Any) -> list[dict[str, Any]]:
+    """用 PyMuPDF 提取文本层块及其边界框（type=0 的文本块）。"""
+    raw = page.get_text("dict")
+    blocks: list[dict[str, Any]] = []
+    for block in raw.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        lines = []
+        max_size = 0.0
+        for line in block.get("lines", []):
+            parts = []
+            for span in line.get("spans", []):
+                span_text = span.get("text", "")
+                if span_text.strip():
+                    parts.append(span_text)
+                    max_size = max(max_size, float(span.get("size", 0)))
+            if parts:
+                lines.append("".join(parts))
+        text = "\n".join(lines).strip()
+        if not text:
+            continue
+        bbox = [float(value) for value in block["bbox"][:4]]
+        blocks.append(
+            {
+                "text": text,
+                "bbox": bbox,
+                "type": _classify_text_block(text, max_size),
+            }
+        )
+    return blocks
+
+
+def _classify_text_block(text: str, max_size: float = 0.0) -> str:
+    """根据字号与行特征判断文本块类型（标题/列表/引用/段落）。"""
+    first = text.splitlines()[0].strip()
+    short_line = (
+        len(first) <= 30
+        and not _LINE_END_RE.search(first)
+        and not first.replace(" ", "").isdigit()
+    )
+    if max_size >= 15 and short_line:
+        return "heading"
+    if max_size <= 0 and short_line:
+        return "heading"
+    if first.startswith(("- ", "* ", "•", "1.", "1、")):
+        return "list"
+    if first.startswith(">"):
+        return "quote"
+    return "paragraph"
+
+
+def _blocks_to_markdown(blocks: list[dict[str, Any]]) -> str:
+    """将文本块转为 Markdown（标题块加 # 前缀）。"""
+    lines = []
+    for block in blocks:
+        text = block["text"]
+        if block.get("type") == "heading" and not text.startswith("#"):
+            lines.append("# " + text)
+        else:
+            lines.append(text)
+    return "\n\n".join(lines)
 
 
 def _to_markdown(description: str) -> str:

@@ -91,6 +91,83 @@ def chunk_markdown(
     return chunks
 
 
+def chunk_blocks(
+    blocks: list[dict[str, Any]],
+    page_number: int,
+    max_chars: int = 512,
+    overlap: int = 64,
+) -> list[dict[str, Any]]:
+    """把带边界框的文本块合并为语义块。
+
+    相邻的小块（列表项、短段落）会合并为一个块，并记录合并后的区域
+    bbox（各块 bbox 的并集），使引用能够精确到文本区域而非整页。
+    """
+    chunks: list[dict[str, Any]] = []
+    section = "未知章节"
+    group: list[dict[str, Any]] = []
+    group_len = 0
+
+    def flush() -> None:
+        nonlocal group, group_len
+        if not group:
+            return
+        text = "\n".join(block["text"] for block in group).strip()
+        if text:
+            bbox = _union_bbox([block["bbox"] for block in group])
+            types = {block.get("type", "paragraph") for block in group}
+            block_type = (
+                "heading"
+                if types == {"heading"}
+                else ("paragraph" if len(types) > 1 else types.pop())
+            )
+            chunks.append(
+                _make_chunk(
+                    text,
+                    section,
+                    block_type,
+                    page_number,
+                    bbox,
+                    len(chunks),
+                )
+            )
+        group = []
+        group_len = 0
+
+    for block in blocks:
+        text = block.get("text", "").strip()
+        if not text:
+            continue
+        block_type = block.get("type", "paragraph")
+        if block_type == "heading":
+            flush()
+            section = text.lstrip("#").strip() or section
+            group.append(block)
+            flush()
+            continue
+        # 极短块（如孤立的标点）并入前一个块，避免碎片化
+        if len(text) <= 4 and chunks:
+            last = chunks[-1]
+            last["text"] = last["text"] + text
+            last["bounding_box"] = _union_bbox([last["bounding_box"], block.get("bbox")])
+            continue
+        if group and group_len + len(text) + 1 > max_chars:
+            flush()
+        group.append(block)
+        group_len += len(text) + 1
+    flush()
+    return chunks
+
+
+def _union_bbox(boxes: list[list[float]]) -> list[float]:
+    """计算多个边界框的并集。"""
+    return [
+        float(min(box[0] for box in boxes)),
+        float(min(box[1] for box in boxes)),
+        float(max(box[2] for box in boxes)),
+        float(max(box[3] for box in boxes)),
+    ]
+
+
 def _make_chunk(
     text: str,
     section: str,

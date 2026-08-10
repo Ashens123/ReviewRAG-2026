@@ -109,6 +109,8 @@ $env:DEEPSEEK_API_KEY = "sk-..."
 
 说明：入库切片带 `source`（来源文档名）字段，Java 网关通过
 `reviewrag.python-base-url`（默认 `http://localhost:8000`）拼接页面图片地址。
+引用已按页去重（每页保留相似度最高的一条，总数封顶 5 条）；文本页高亮为区域级
+边界框（PyMuPDF 文本块合并），图像页暂为整页高亮（待 PP-StructureV3 接入）。
 
 ## 四、后续规划
 

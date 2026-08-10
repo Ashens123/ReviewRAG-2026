@@ -78,17 +78,16 @@ def index_document(
         JSON 对象，包含 status、doc_ids、chunks 与 collection 等入库结果信息。
     """
     try:
-        from services.chunker import chunk_markdown
+        from services.chunker import chunk_blocks
         from services.embedding import embedding_service
         from services.milvus_store import MilvusStore
         from services.pdf_parser import parse_pdf_page
 
         parsed = parse_pdf_page(file_path, page_number, use_vision=use_vision)
 
-        chunks = chunk_markdown(
-            parsed["text_content"],
+        chunks = chunk_blocks(
+            parsed["blocks"],
             page_number=parsed["page_number"],
-            bounding_box=parsed["bounding_box"],
         )
         for chunk in chunks:
             if chunk["section"] == "未知章节":
@@ -141,7 +140,7 @@ def index_pdf(
         JSON 对象，包含每页解析摘要、总块数与入库结果。
     """
     try:
-        from services.chunker import chunk_markdown
+        from services.chunker import chunk_blocks
         from services.embedding import embedding_service
         from services.milvus_store import MilvusStore
         from services.pdf_parser import parse_pdf_range
@@ -155,10 +154,9 @@ def index_pdf(
             end_page,
             use_vision=use_vision,
         ):
-            chunks = chunk_markdown(
-                parsed["text_content"],
+            chunks = chunk_blocks(
+                parsed["blocks"],
                 page_number=parsed["page_number"],
-                bounding_box=parsed["bounding_box"],
             )
             for chunk in chunks:
                 if chunk["section"] == "未知章节":
