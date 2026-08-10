@@ -30,7 +30,11 @@ public class NonAgentRagStrategy implements RagStrategy {
             1. 只能依据用户提供的参考资料回答，不得使用资料之外的知识；
             2. 若参考资料不足以回答，请明确说明"资料不足"，不要编造；
             3. 引用资料时用 [n] 标注，n 对应资料编号；
-            4. 使用中文回答，简洁清晰，可适当给出学习建议。
+            4. 使用中文回答，简洁清晰，可适当给出学习建议；
+            5. 请综合所有提供的引用片段组织回答，不要只依赖第一条；
+            6. 若资料只覆盖部分章节/内容，请明确说明已覆盖的页码范围，
+               并提示该主题的详细内容可能分布在知识库的其他章节；
+               严禁编造资料之外的任何内容。
             """;
 
     private final ChatClient chatClient;
@@ -57,44 +61,46 @@ public class NonAgentRagStrategy implements RagStrategy {
                     "MCP 工具 search_documents 未注册，请确认 Python MCP Server 已启动。");
         }
 
-        // 先取更多候选（至少 20 条），按页去重后再精选，避免单页块挤占覆盖
-        int candidateCount = Math.max(topK * 4, 20);
-        String toolInput = objectMapper.writeValueAsString(Map.of(
-                "query", question,
-                "top_k", candidateCount,
-                "knowledge_base_id", knowledgeBaseId == null ? 0 : knowledgeBaseId));
-        String toolResult = searchTool.call(toolInput);
-        JsonNode root = unwrapToolResult(toolResult);
-        if (!"ok".equals(root.path("status").asText())) {
-            throw new IllegalStateException("search_documents 调用失败: " + toolResult);
-        }
-
+        // 查询改写：把问题扩展为多个子查询，多路召回后合并，缓解字面匹配局限
+        List<String> subQueries = expandQueries(question);
         List<Citation> allCitations = new ArrayList<>();
-        for (JsonNode item : root.path("results")) {
-            String text = item.path("text_content").asText();
-            int page = item.path("page_number").asInt();
-            String section = item.path("section").asText();
-            String blockType = item.path("block_type").asText();
-            List<Double> boundingBox = new ArrayList<>();
-            for (JsonNode value : item.path("bounding_box")) {
-                boundingBox.add(value.asDouble());
+        int perQuery = Math.max(8, topK * 2);
+        for (String subQuery : subQueries) {
+            String toolInput = objectMapper.writeValueAsString(Map.of(
+                    "query", subQuery,
+                    "top_k", perQuery,
+                    "knowledge_base_id", knowledgeBaseId == null ? 0 : knowledgeBaseId));
+            String toolResult = searchTool.call(toolInput);
+            JsonNode root = unwrapToolResult(toolResult);
+            if (!"ok".equals(root.path("status").asText())) {
+                continue; // 单个子查询失败不影响整体
             }
-            double distance = item.path("distance").asDouble();
-            String source = item.path("source").asText();
-            // 页面尺寸来自入库元数据；老数据缺失时退回区块尺寸
-            double pageWidth = item.path("page_width").asDouble();
-            double pageHeight = item.path("page_height").asDouble();
-            if (pageWidth <= 0 && boundingBox.size() >= 4) {
-                pageWidth = boundingBox.get(2) - boundingBox.get(0);
-                pageHeight = boundingBox.get(3) - boundingBox.get(1);
-            }
-            String pageImageUrl = pythonBaseUrl + "/api/page-image?file="
-                    + URLEncoder.encode(source, StandardCharsets.UTF_8)
-                    + "&page=" + page;
+            for (JsonNode item : root.path("results")) {
+                String text = item.path("text_content").asText();
+                int page = item.path("page_number").asInt();
+                String section = item.path("section").asText();
+                String blockType = item.path("block_type").asText();
+                List<Double> boundingBox = new ArrayList<>();
+                for (JsonNode value : item.path("bounding_box")) {
+                    boundingBox.add(value.asDouble());
+                }
+                double distance = item.path("distance").asDouble();
+                String source = item.path("source").asText();
+                // 页面尺寸来自入库元数据；老数据缺失时退回区块尺寸
+                double pageWidth = item.path("page_width").asDouble();
+                double pageHeight = item.path("page_height").asDouble();
+                if (pageWidth <= 0 && boundingBox.size() >= 4) {
+                    pageWidth = boundingBox.get(2) - boundingBox.get(0);
+                    pageHeight = boundingBox.get(3) - boundingBox.get(1);
+                }
+                String pageImageUrl = pythonBaseUrl + "/api/page-image?file="
+                        + URLEncoder.encode(source, StandardCharsets.UTF_8)
+                        + "&page=" + page;
 
-            allCitations.add(new Citation(
-                    text, page, section, blockType, boundingBox, distance,
-                    source, pageWidth, pageHeight, pageImageUrl));
+                allCitations.add(new Citation(
+                        text, page, section, blockType, boundingBox, distance,
+                        source, pageWidth, pageHeight, pageImageUrl));
+            }
         }
 
         // 按页去重：每页仅保留相似度最高的一条引用，避免整页重复出现
@@ -130,6 +136,45 @@ public class NonAgentRagStrategy implements RagStrategy {
                 .call()
                 .content();
         return new ChatResponse(answer, citations);
+    }
+
+    /**
+     * 让 LLM 把复习问题改写成 2~4 个检索子查询，覆盖同义表达与相关概念；
+     * 改写失败时回退为原始问题单路检索。
+     */
+    private List<String> expandQueries(String question) {
+        List<String> fallback = List.of(question);
+        try {
+            String prompt = "请把下面的复习问题改写成 2~4 个更适合向量检索的独立子查询，"
+                    + "覆盖同义表达和相关概念，方便召回字面不同但语义相关的内容。\n"
+                    + "问题：" + question + "\n"
+                    + "只输出 JSON 字符串数组，例如 [\"查询一\", \"查询二\"]，不要输出其他内容。";
+            String content = chatClient.prompt()
+                    .system("你是检索查询扩展器，只负责输出 JSON 数组。")
+                    .user(prompt)
+                    .call()
+                    .content();
+            String cleaned = content == null ? "" : content.replace("```json", "").replace("```", "").trim();
+            int start = cleaned.indexOf('[');
+            int end = cleaned.lastIndexOf(']');
+            JsonNode array = start >= 0 && end > start
+                    ? objectMapper.readTree(cleaned.substring(start, end + 1))
+                    : null;
+            if (array == null || !array.isArray()) {
+                return fallback;
+            }
+            List<String> queries = new ArrayList<>();
+            queries.add(question);
+            for (JsonNode node : array) {
+                String query = node.asText().trim();
+                if (!query.isEmpty() && !queries.contains(query) && queries.size() < 5) {
+                    queries.add(query);
+                }
+            }
+            return queries.size() > 1 ? queries : fallback;
+        } catch (Exception ignored) {
+            return fallback;
+        }
     }
 
     private List<Citation> dedupeByPage(List<Citation> citations, int max) {
