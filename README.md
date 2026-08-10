@@ -74,6 +74,24 @@ uvicorn main:app --reload --port 8000
 页面图片服务相关环境变量：`DOCUMENTS_DIR`（文档目录，默认 `D:/ReviewRAG`）、
 `PAGE_CACHE_DIR`（页面图片缓存，默认 `python-mcp-server/.cache/pages`）。
 
+### 版面分析（PP-StructureV3，GPU 优先）
+
+图像化页面（扫描件/图片型 PPT）的解析优先走 PaddleX PP-StructureV3 版面分析，
+输出带区域边界框与 OCR 文本的版面块；失败时自动回退千问视觉整页描述。
+文本页始终走 PyMuPDF 区域级提取。
+
+环境要求（本项目虚拟环境已装好）：
+
+```powershell
+python -m pip install paddlepaddle-gpu==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+python -m pip install "paddlex[ocr]"
+```
+
+相关开关（均有默认值）：
+- `PDF_LAYOUT_ENABLED`（默认 `true`）：弱网/环境不稳定时可设为 `false` 回退千问视觉；
+- `PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK`（代码内默认开启）：模型已本地缓存时
+  跳过模型源连通性检查，避免弱网挂起。
+
 ## 三、启动 Java Gateway
 
 前置：JDK 17+、Maven 3.9+。

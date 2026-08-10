@@ -59,15 +59,21 @@ class VisionService:
             "stream": False,
             "max_tokens": 1024,
         }
-        response = httpx.post(
-            f"{self.base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            json=payload,
-            timeout=120,
-        )
-        response.raise_for_status()
-        data = response.json()
-        return data["choices"][0]["message"]["content"]
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                response = httpx.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json=payload,
+                    timeout=90,
+                )
+                response.raise_for_status()
+                data = response.json()
+                return data["choices"][0]["message"]["content"]
+            except (httpx.HTTPError, OSError) as exc:
+                last_error = exc
+        raise RuntimeError(f"千问视觉调用失败: {last_error}")
 
     @staticmethod
     def _to_data_uri(image_path: str) -> str:

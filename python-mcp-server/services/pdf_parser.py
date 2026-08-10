@@ -29,6 +29,10 @@ TEXT_ONLY_THRESHOLD = int(os.getenv("PDF_TEXT_ONLY_THRESHOLD", "50"))
 DOCUMENTS_DIR = os.getenv("DOCUMENTS_DIR", "D:/ReviewRAG")
 # 页面图片缓存目录
 PAGE_CACHE_DIR = os.getenv("PAGE_CACHE_DIR", "D:/ReviewRAG/python-mcp-server/.cache/pages")
+# 版面分析输入渲染缩放（像素 = 磅 * ZOOM）
+PAGE_RENDER_ZOOM = 2.0
+# 是否启用 PP-StructureV3 版面分析（弱网/环境不稳定时可关闭，回退千问视觉整页）
+LAYOUT_ENABLED = os.getenv("PDF_LAYOUT_ENABLED", "true").lower() != "false"
 
 _LINE_END_RE = re.compile(r"[。！？.!?；;：:]$")
 
@@ -60,26 +64,9 @@ def parse_pdf_page(
         elif use_vision:
             image_path = _render_page_to_png(page)
             try:
-                description = vision_service.describe_image(
-                    image_path,
-                    prompt=(
-                        "这是教材课件的一页，请用中文提取并整理为 Markdown："
-                        "1) 第一行用 # 写出本页标题/主题；"
-                        "2) 用 - 列表列出正文要点；"
-                        "3) 如含图表，用一句话描述图表内容。"
-                    ),
+                blocks, content, source = _layout_or_vision_parse(
+                    image_path, text, page_number, rect
                 )
-                content = _to_markdown(description)
-                if text:
-                    content = f"> 页面自带文本：\n{text}\n\n{content}"
-                blocks = [
-                    {
-                        "text": content,
-                        "bbox": [0.0, 0.0, float(rect.width), float(rect.height)],
-                        "type": "page",
-                    }
-                ]
-                source = "vision"
                 if not section:
                     section = _first_heading(content) or f"第 {page_number} 页"
             finally:
@@ -126,6 +113,12 @@ def parse_pdf_range(
         yield parse_pdf_page(file_path, page_number, use_vision=use_vision)
 
 
+def get_pdf_page_count(file_path: str) -> int:
+    """返回 PDF 页数。"""
+    with fitz.open(file_path) as doc:
+        return doc.page_count
+
+
 def render_page_image(
     file_name: str,
     page_number: int,
@@ -161,11 +154,72 @@ def render_page_image(
 
 def _render_page_to_png(page: Any) -> str:
     """将 PDF 页面渲染为临时 PNG 图片。"""
-    pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+    pix = page.get_pixmap(matrix=fitz.Matrix(PAGE_RENDER_ZOOM, PAGE_RENDER_ZOOM), alpha=False)
     fd, path = tempfile.mkstemp(suffix=".png", prefix="reviewrag_page_")
     os.close(fd)
     pix.save(path)
     return path
+
+
+def _layout_or_vision_parse(
+    image_path: str,
+    page_text: str,
+    page_number: int,
+    rect: Any,
+) -> tuple[list[dict[str, Any]], str, str]:
+    """图像页解析：优先 PP-StructureV3 版面分析，失败则回退千问视觉整页描述。"""
+    full_bbox = [0.0, 0.0, float(rect.width), float(rect.height)]
+    if LAYOUT_ENABLED:
+        try:
+            from services.layout import analyze_page_image
+
+            raw_blocks = analyze_page_image(image_path)
+            blocks: list[dict[str, Any]] = []
+            for raw in raw_blocks:
+                label = raw["label"]
+                if "title" in label or label in ("head", "header", "abstract"):
+                    block_type = "heading"
+                elif label == "list":
+                    block_type = "list"
+                elif label == "table":
+                    block_type = "table"
+                elif label in ("figure", "chart", "formula"):
+                    if not raw["text"]:
+                        continue  # 无 OCR 文本的图块暂不建块
+                    block_type = "paragraph"
+                else:
+                    block_type = "paragraph"
+                bbox = [value / PAGE_RENDER_ZOOM for value in raw["bbox"]]
+                blocks.append(
+                    {
+                        "text": raw["text"],
+                        "bbox": bbox,
+                        "type": block_type,
+                    }
+                )
+            if blocks:
+                content = _blocks_to_markdown(blocks)
+                if page_text:
+                    content = f"> 页面自带文本：\n{page_text}\n\n{content}"
+                return blocks, content, "layout"
+        except Exception:
+            # 版面分析失败（如模型未就绪），走千问视觉整页描述
+            pass
+
+    description = vision_service.describe_image(
+        image_path,
+        prompt=(
+            "这是教材课件的一页，请用中文提取并整理为 Markdown："
+            "1) 第一行用 # 写出本页标题/主题；"
+            "2) 用 - 列表列出正文要点；"
+            "3) 如含图表，用一句话描述图表内容。"
+        ),
+    )
+    content = _to_markdown(description)
+    if page_text:
+        content = f"> 页面自带文本：\n{page_text}\n\n{content}"
+    blocks = [{"text": content, "bbox": full_bbox, "type": "page"}]
+    return blocks, content, "vision"
 
 
 def _text_to_markdown(text: str) -> str:

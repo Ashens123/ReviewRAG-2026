@@ -145,17 +145,21 @@ def index_pdf(
         from services.chunker import chunk_blocks
         from services.embedding import embedding_service
         from services.milvus_store import MilvusStore
-        from services.pdf_parser import parse_pdf_range
+        from services.pdf_parser import get_pdf_page_count, parse_pdf_page
 
         pages_meta = []
+        page_errors = []
         entities = []
         total_chunks = 0
-        for parsed in parse_pdf_range(
-            file_path,
-            start_page,
-            end_page,
-            use_vision=use_vision,
-        ):
+        total = get_pdf_page_count(file_path)
+        end = total if end_page is None else min(int(end_page), total)
+        start = max(1, int(start_page))
+        for page_number in range(start, end + 1):
+            try:
+                parsed = parse_pdf_page(file_path, page_number, use_vision=use_vision)
+            except Exception as exc:  # noqa: BLE001
+                page_errors.append({"page": page_number, "error": str(exc)})
+                continue
             chunks = chunk_blocks(
                 parsed["blocks"],
                 page_number=parsed["page_number"],
@@ -187,7 +191,12 @@ def index_pdf(
             total_chunks += len(chunks)
 
         if not entities:
-            return {"status": "ok", "pages": pages_meta, "total_chunks": 0}
+            return {
+                "status": "ok",
+                "pages": pages_meta,
+                "total_chunks": 0,
+                "page_errors": page_errors,
+            }
 
         vectors = embedding_service.encode(
             [entity["text_content"] for entity in entities]
@@ -203,6 +212,7 @@ def index_pdf(
             "total_chunks": total_chunks,
             "doc_ids": doc_ids,
             "collection": store.collection_name,
+            "page_errors": page_errors,
         }
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": str(exc)}
