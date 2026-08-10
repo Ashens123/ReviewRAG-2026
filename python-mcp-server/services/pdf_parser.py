@@ -167,41 +167,25 @@ def _layout_or_vision_parse(
     page_number: int,
     rect: Any,
 ) -> tuple[list[dict[str, Any]], str, str]:
-    """图像页解析：优先 PP-StructureV3 版面分析，失败则回退千问视觉整页描述。"""
+    """混合页解析：版面分析切块定位 + 千问视觉补全非文本区域。
+
+    策略为互补而非互斥：
+    - 文本块（标题/正文/列表等）：使用版面 OCR 文本 + 区域 bbox；
+    - 图/表块：按 bbox 裁出区域，调用千问视觉生成语义描述并挂回该块；
+    - 版面分析整体失败时，才回退千问视觉整页描述。
+    """
     full_bbox = [0.0, 0.0, float(rect.width), float(rect.height)]
     if LAYOUT_ENABLED:
         try:
             from services.layout import analyze_page_image
 
             raw_blocks = analyze_page_image(image_path)
-            blocks: list[dict[str, Any]] = []
-            for raw in raw_blocks:
-                label = raw["label"]
-                if "title" in label or label in ("head", "header", "abstract"):
-                    block_type = "heading"
-                elif label == "list":
-                    block_type = "list"
-                elif label == "table":
-                    block_type = "table"
-                elif label in ("figure", "chart", "formula"):
-                    if not raw["text"]:
-                        continue  # 无 OCR 文本的图块暂不建块
-                    block_type = "paragraph"
-                else:
-                    block_type = "paragraph"
-                bbox = [value / PAGE_RENDER_ZOOM for value in raw["bbox"]]
-                blocks.append(
-                    {
-                        "text": raw["text"],
-                        "bbox": bbox,
-                        "type": block_type,
-                    }
-                )
+            blocks, vision_used = _build_blocks_with_vision(image_path, raw_blocks)
             if blocks:
                 content = _blocks_to_markdown(blocks)
                 if page_text:
                     content = f"> 页面自带文本：\n{page_text}\n\n{content}"
-                return blocks, content, "layout"
+                return blocks, content, "mixed" if vision_used else "layout"
         except Exception:
             # 版面分析失败（如模型未就绪），走千问视觉整页描述
             pass
@@ -220,6 +204,67 @@ def _layout_or_vision_parse(
         content = f"> 页面自带文本：\n{page_text}\n\n{content}"
     blocks = [{"text": content, "bbox": full_bbox, "type": "page"}]
     return blocks, content, "vision"
+
+
+def _build_blocks_with_vision(
+    image_path: str,
+    raw_blocks: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool]:
+    """把版面块转为入库块：文本块直接用 OCR，图/表块用视觉补全语义。"""
+    blocks: list[dict[str, Any]] = []
+    vision_used = False
+    for raw in raw_blocks:
+        label = raw["label"]
+        bbox = [value / PAGE_RENDER_ZOOM for value in raw["bbox"]]
+        text = raw["text"]
+        if "title" in label or label in ("head", "header", "abstract"):
+            block_type = "heading"
+        elif label == "list":
+            block_type = "list"
+        elif label == "table":
+            block_type = "table"
+            if not text:
+                text = _describe_region(image_path, raw["bbox"], "表格")
+                vision_used = vision_used or bool(text)
+        elif label in ("figure", "chart"):
+            block_type = "paragraph"
+            if not text:
+                text = _describe_region(image_path, raw["bbox"], "图表")
+                vision_used = vision_used or bool(text)
+        elif label == "formula":
+            block_type = "formula"
+        else:
+            block_type = "paragraph"
+        if text:
+            blocks.append({"text": text, "bbox": bbox, "type": block_type})
+    return blocks, vision_used
+
+
+def _describe_region(image_path: str, bbox: list[float], kind: str) -> str:
+    """按 bbox 从页面渲染图裁剪区域，调用千问视觉生成语义描述。"""
+    try:
+        from PIL import Image
+
+        with Image.open(image_path) as img:
+            x0, y0, x1, y1 = [int(value) for value in bbox]
+            pad = 6
+            x0 = max(0, x0 - pad)
+            y0 = max(0, y0 - pad)
+            x1 = min(img.width, x1 + pad)
+            y1 = min(img.height, y1 + pad)
+            crop = img.crop((x0, y0, x1, y1))
+        fd, path = tempfile.mkstemp(suffix=".png", prefix="reviewrag_region_")
+        os.close(fd)
+        crop.save(path)
+        try:
+            return vision_service.describe_image(
+                path,
+                f"这是文档中的{kind}区域，请用中文简要描述其主要内容与要点。",
+            )
+        finally:
+            _cleanup(path)
+    except Exception:
+        return ""
 
 
 def _text_to_markdown(text: str) -> str:
