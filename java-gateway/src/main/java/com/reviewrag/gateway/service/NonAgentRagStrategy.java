@@ -57,9 +57,11 @@ public class NonAgentRagStrategy implements RagStrategy {
                     "MCP 工具 search_documents 未注册，请确认 Python MCP Server 已启动。");
         }
 
+        // 先取更多候选（至少 20 条），按页去重后再精选，避免单页块挤占覆盖
+        int candidateCount = Math.max(topK * 4, 20);
         String toolInput = objectMapper.writeValueAsString(Map.of(
                 "query", question,
-                "top_k", topK,
+                "top_k", candidateCount,
                 "knowledge_base_id", knowledgeBaseId == null ? 0 : knowledgeBaseId));
         String toolResult = searchTool.call(toolInput);
         JsonNode root = unwrapToolResult(toolResult);

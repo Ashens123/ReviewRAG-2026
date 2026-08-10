@@ -40,6 +40,8 @@ spring:
     # ---- MCP Client（连接 python-mcp-server，SSE 传输）----
     mcp:
       client:
+        # 上传/解析等长任务可能远超默认 20s，放宽到 10 分钟
+        request-timeout: 600s
         sse:
           connections:
             python-mcp-server:

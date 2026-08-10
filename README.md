@@ -116,6 +116,7 @@ $env:DEEPSEEK_API_KEY = "sk-..."
 `DEEPSEEK_API_KEY` 后重启服务。
 
 网关通过 MCP（SSE）连接 Python MCP Server，因此**请先启动 Python 服务，再启动 Java 网关**。
+MCP 请求超时已放宽到 600 秒，以容纳整本 PDF 的解析入库等长任务。
 
 基础可用端点：
 - `GET /api/ping`：健康检查（服务状态与时间戳）。
@@ -142,6 +143,7 @@ $env:DEEPSEEK_API_KEY = "sk-..."
 `reviewrag.python-base-url`（默认 `http://localhost:8000`）拼接页面图片地址。
 引用已按页去重（每页保留相似度最高的一条，总数封顶 5 条）；文本页高亮为区域级
 边界框（PyMuPDF 文本块合并），图像页暂为整页高亮（待 PP-StructureV3 接入）。
+检索先取 ≥20 条候选再按页去重，避免单页块挤占导致覆盖不足。
 
 ## 四、MySQL 建模（Flyway 自动迁移）
 
