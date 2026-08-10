@@ -42,13 +42,25 @@
 function escapeHtml(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+let sessionId = null;
+async function ensureSession() {
+    if (sessionId) return;
+    const res = await fetch("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: 1, knowledgeBaseId: 1, title: "演示会话" })
+    });
+    const data = await res.json();
+    if (res.ok && data.id) sessionId = data.id;
+}
 async function ask() {
     const q = document.getElementById("q").value.trim();
     if (!q) return;
+    await ensureSession();
     const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, topK: 5 })
+        body: JSON.stringify({ question: q, topK: 5, sessionId: sessionId })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -56,7 +68,8 @@ async function ask() {
         return;
     }
     document.getElementById("answer").innerHTML =
-        "<h3>回答</h3><pre class=\"answer\">" + escapeHtml(data.answer) + "</pre>";
+        "<h3>回答</h3><pre class=\"answer\">" + escapeHtml(data.answer) + "</pre>"
+        + (sessionId ? "<p class=\"meta\">本次问答已保存到 MySQL（会话 #" + sessionId + "）</p>" : "");
     const box = document.getElementById("citations");
     box.innerHTML = "<h3>引用（点击查看原文高亮）</h3>";
     data.citations.forEach((c, i) => {

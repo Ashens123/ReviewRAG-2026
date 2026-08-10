@@ -99,6 +99,9 @@ $env:DEEPSEEK_API_KEY = "sk-..."
 - `POST /api/chat`：RAG 问答，请求体 `{"question": "问题", "topK": 5}`，
   返回 `answer`（DeepSeek 生成，带 [n] 引用标注）与 `citations`
   （含页码、章节、区块类型、边界框、来源文档、页面尺寸与 `pageImageUrl` 等溯源元数据）。
+  请求体可带 `sessionId`，问答将自动写入 MySQL（chat_messages）。
+- `POST /api/sessions`：创建会话（`{"userId":1,"knowledgeBaseId":1,"title":"..."}`）。
+- `GET /api/sessions/{id}/messages`：查询会话历史消息。
 - `GET /`：图文溯源演示页（静态页面），输入问题 → 查看答案与引用 → 点击引用
   在原始文档页面图片上渲染高亮框。
 - Python 侧 `GET /api/page-image?file=<文档名>&page=<页码>`：页面图片端点，
@@ -127,6 +130,14 @@ Java 网关启动时通过 Flyway 自动执行 `db/migration` 下的迁移脚本
 
 数据源配置（默认连接本机 3307 的 `review_rag` 库，可通过环境变量覆盖）：
 `MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD`。
+
+种子数据（V2 迁移）：用户（高浩宸/23301148）、课程、知识库与示例文档记录。
+
+## 五、RAG 策略预留
+
+问答逻辑通过 `RagStrategy` 接口解耦，当前默认实现为无 Agent 的确定性策略
+（`NonAgentRagStrategy`：MCP 检索 → 提示词组装 → 模型生成）。
+后续 Agent 化（意图路由、多步工具调用）只需实现同一接口并替换装配即可。
 
 ## 四、后续规划
 
