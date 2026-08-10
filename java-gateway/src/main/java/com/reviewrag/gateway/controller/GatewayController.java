@@ -10,7 +10,7 @@ import java.util.Map;
 /**
  * ReviewRAG 控制网关基础端点，用于验证服务是否正常启动。
  *
- * <p>后续在此扩展：会话编排、大模型问答、MCP 工具调用等接口。</p>
+ * <p>会话编排、大模型问答见 {@link ChatController}。</p>
  */
 @RestController
 @RequestMapping("/api")

@@ -23,24 +23,41 @@ class EmbeddingService:
 
     def _ensure_model(self) -> Any:
         if self._model is None:
-            # 延迟导入：只有真正用到向量化时才加载 FlagEmbedding（含 torch）。
-            from FlagEmbedding import BGEM3FlagModel, FlagModel
-
-            if "bge-m3" in self.model_name.lower():
-                self._model = BGEM3FlagModel(
-                    self.model_name,
-                    use_fp16=False,
-                    device=os.getenv("EMBEDDING_DEVICE", "cpu"),
-                )
-                self._model_type = "m3"
-            else:
-                self._model = FlagModel(
-                    self.model_name,
-                    use_fp16=False,
-                    device=os.getenv("EMBEDDING_DEVICE", "cpu"),
-                )
-                self._model_type = "flag"
+            # 离线优先：避免新版 transformers 加载时联网检查模板导致超时；
+            # 若本地无缓存（首次下载），自动关闭离线标志并联网加载。
+            saved_offline = {
+                key: os.environ.get(key)
+                for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+            }
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ["TRANSFORMERS_OFFLINE"] = "1"
+            try:
+                self._load_model()
+            except Exception:
+                for key, value in saved_offline.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+                self._load_model()
         return self._model
+
+    def _load_model(self) -> None:
+        # 延迟导入：只有真正用到向量化时才加载 FlagEmbedding（含 torch）。
+        from FlagEmbedding import BGEM3FlagModel, FlagModel
+
+        if "bge-m3" in self.model_name.lower():
+            model_class = BGEM3FlagModel
+            self._model_type = "m3"
+        else:
+            model_class = FlagModel
+            self._model_type = "flag"
+
+        self._model = model_class(
+            self.model_name,
+            use_fp16=False,
+            device=os.getenv("EMBEDDING_DEVICE", "cpu"),
+        )
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         """将文本列表编码为稠密向量列表（与 Milvus FLOAT_VECTOR 字段对应）。"""

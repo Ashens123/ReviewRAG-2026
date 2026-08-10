@@ -58,13 +58,16 @@ uvicorn main:app --reload --port 8000
 - MCP（SSE）端点：http://localhost:8000/mcp/sse
 - 已注册工具 `parse_document`（Mock），返回 JSON 三字段：
   `text_content`（Markdown）、`page_number`（整型）、`bounding_box`（`[x_min, y_min, x_max, y_max]` 浮点数组）。
-- 已注册工具 `index_document`：文档解析 → FlagEmbedding 向量化 → 写入 Milvus（集合 `review_documents`）。
+- 已注册工具 `index_document`：文档解析 → 语义分块 → FlagEmbedding 向量化 → 写入 Milvus
+  （集合 `review_documents`，记录页码/章节/区块类型/边界框等元数据）。
 - 已注册工具 `search_documents`：语义检索，从 Milvus 召回与问题最相关的文档片段。
+- 已注册工具 `describe_image`：调用千问视觉模型（qwen3.7-plus）描述图片内容，供多模态入库使用。
 - 端到端链路测试：`python tests/e2e_pipeline_test.py`（自动使用轻量模型与独立测试集合，需 Milvus 已启动）。
 
 向量化 / Milvus 相关配置通过环境变量调整（均有默认值）：
 `MILVUS_URI`（默认 `http://localhost:19530`）、`EMBEDDING_MODEL`（默认 `BAAI/bge-m3`）、
 `EMBEDDING_DEVICE`（默认 `cpu`）。首次调用向量化工具时会自动下载模型，请耐心等待。
+千问视觉服务需要 `DASHSCOPE_API_KEY`（阿里云百炼），通过环境变量提供。
 
 ## 三、启动 Java Gateway
 
@@ -75,18 +78,25 @@ cd java-gateway
 mvn spring-boot:run
 ```
 
-启动后默认监听 http://localhost:8080。需要调用大模型时先配置环境变量：
+启动后默认监听 http://localhost:8081（本机 8080 可能被其他程序占用）。需要调用大模型时先配置环境变量：
 
 ```powershell
-$env:OPENAI_API_KEY = "sk-..."
+$env:DEEPSEEK_API_KEY = "sk-..."
 ```
 
 说明：未配置 Key 时网关会使用占位 Key 正常启动，但真正的模型调用需在设置
-`OPENAI_API_KEY` 后重启服务。
+`DEEPSEEK_API_KEY` 后重启服务。
 
-后续在 `java-gateway/src/main/resources/application.yml` 中启用 MCP Client 配置，即可连接 Python MCP Server。
+网关通过 MCP（SSE）连接 Python MCP Server，因此**请先启动 Python 服务，再启动 Java 网关**。
 
-基础可用端点：`GET /api/ping`（返回服务状态与时间戳），用于快速验证网关是否正常运行。
+基础可用端点：
+- `GET /api/ping`：健康检查（服务状态与时间戳）。
+- `POST /api/chat`：RAG 问答，请求体 `{"question": "问题", "topK": 5}`，
+  返回 `answer`（DeepSeek 生成，带 [n] 引用标注）与 `citations`
+  （含页码、章节、区块类型、边界框等溯源元数据）。
+
+已验证：DeepSeek API 支持 token 级 `logprobs` 返回，为“基于置信度估计的安全拒答”
+创新点提供 API 基础（验证探针结果记录于项目文档）。
 
 ## 四、后续规划
 

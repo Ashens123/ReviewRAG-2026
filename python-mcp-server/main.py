@@ -64,32 +64,46 @@ def parse_document(file_path: str, page_number: int = 1) -> dict[str, Any]:
 
 @mcp.tool()
 def index_document(file_path: str, page_number: int = 1) -> dict[str, Any]:
-    """解析文档并写入 Milvus 向量库（解析 → 向量化 → 入库全链路）。
+    """解析文档、语义分块并写入 Milvus 向量库（解析 → 分块 → 向量化 → 入库）。
 
     Args:
         file_path: 待解析文档的本地路径。
         page_number: 需要解析的页码，默认 1。
 
     Returns:
-        JSON 对象，包含 status、doc_id 与 collection 等入库结果信息。
+        JSON 对象，包含 status、doc_ids、chunks 与 collection 等入库结果信息。
     """
     try:
         parsed = parse_document(file_path, page_number)
 
+        from services.chunker import chunk_markdown
         from services.embedding import embedding_service
         from services.milvus_store import MilvusStore
 
-        vectors = embedding_service.encode([parsed["text_content"]])
-        store = MilvusStore()
-        doc_id = store.insert(
-            embedding=vectors[0],
-            text_content=parsed["text_content"],
+        chunks = chunk_markdown(
+            parsed["text_content"],
             page_number=parsed["page_number"],
             bounding_box=parsed["bounding_box"],
         )
+        vectors = embedding_service.encode([chunk["text"] for chunk in chunks])
+        store = MilvusStore()
+        entities = [
+            {
+                "embedding": vector,
+                "text_content": chunk["text"],
+                "page_number": chunk["page_number"],
+                "bounding_box": chunk["bounding_box"],
+                "section": chunk["section"],
+                "block_type": chunk["block_type"],
+                "chunk_index": chunk["chunk_index"],
+            }
+            for vector, chunk in zip(vectors, chunks)
+        ]
+        doc_ids = store.insert_batch(entities)
         return {
             "status": "ok",
-            "doc_id": doc_id,
+            "doc_ids": doc_ids,
+            "chunks": len(doc_ids),
             "collection": store.collection_name,
             "page_number": parsed["page_number"],
         }
@@ -115,6 +129,29 @@ def search_documents(query: str, top_k: int = 5) -> dict[str, Any]:
         query_vector = embedding_service.encode([query])[0]
         hits = MilvusStore().search(query_vector, top_k=top_k)
         return {"status": "ok", "results": hits}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": str(exc)}
+
+
+@mcp.tool()
+def describe_image(
+    image_path: str,
+    prompt: str = "用中文详细描述这张图片的内容，包括版式与文字。",
+) -> dict[str, Any]:
+    """调用千问视觉模型描述图片内容（供多模态知识入库使用）。
+
+    Args:
+        image_path: 本地图片路径（支持 PNG/JPG 等常见格式）。
+        prompt: 自定义描述要求，默认用中文详细描述。
+
+    Returns:
+        JSON 对象，包含 status 与 description。
+    """
+    try:
+        from services.vision import vision_service
+
+        description = vision_service.describe_image(image_path, prompt)
+        return {"status": "ok", "description": description}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": str(exc)}
 
