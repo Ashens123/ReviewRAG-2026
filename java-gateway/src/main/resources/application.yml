@@ -5,10 +5,17 @@ server:
 reviewrag:
   # Python 算力层地址（页面图片等资源端点）
   python-base-url: ${REVIEWRAG_PYTHON_BASE_URL:http://localhost:8000}
+  # 用户上传文件目录（与 Python 端 DOCUMENTS_DIR 配合）
+  upload-dir: ${REVIEWRAG_UPLOAD_DIR:D:/ReviewRAG/uploads}
 
 spring:
   application:
     name: java-gateway
+
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 55MB
 
   datasource:
     url: ${MYSQL_URL:jdbc:mysql://localhost:3307/review_rag?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}

@@ -25,7 +25,8 @@ public class ChatService {
     }
 
     public ChatResponse chat(ChatRequest request) throws Exception {
-        ChatResponse response = ragStrategy.chat(request.question(), request.topKOrDefault());
+        ChatResponse response = ragStrategy.chat(
+                request.question(), request.topKOrDefault(), request.knowledgeBaseId());
         Long sessionId = request.sessionId();
         if (sessionId != null) {
             try {

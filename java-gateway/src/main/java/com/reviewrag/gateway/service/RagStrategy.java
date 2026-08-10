@@ -10,5 +10,5 @@ import com.reviewrag.gateway.dto.ChatResponse;
  */
 public interface RagStrategy {
 
-    ChatResponse chat(String question, int topK) throws Exception;
+    ChatResponse chat(String question, int topK, Long knowledgeBaseId) throws Exception;
 }

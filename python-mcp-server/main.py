@@ -66,6 +66,7 @@ def index_document(
     file_path: str,
     page_number: int = 1,
     use_vision: bool = True,
+    knowledge_base_id: int = 0,
 ) -> dict[str, Any]:
     """解析 PDF 单页、语义分块并写入 Milvus（解析 → 分块 → 向量化 → 入库）。
 
@@ -106,6 +107,7 @@ def index_document(
                 "source": Path(file_path).name,
                 "page_width": parsed["page_width"],
                 "page_height": parsed["page_height"],
+                "kb_id": int(knowledge_base_id),
             }
             for vector, chunk in zip(vectors, chunks)
         ]
@@ -128,6 +130,7 @@ def index_pdf(
     start_page: int = 1,
     end_page: int | None = None,
     use_vision: bool = True,
+    knowledge_base_id: int = 0,
 ) -> dict[str, Any]:
     """批量解析并入库 PDF 的连续页（解析 → 分块 → 向量化 → 批量入库）。
 
@@ -137,6 +140,7 @@ def index_pdf(
         end_page: 结束页码，默认到文档末尾。
         use_vision: 图像化页面是否调用千问视觉模型，默认 True。
             注意：启用视觉时每页一次 API 调用（按量付费），请按需限定页码范围。
+        knowledge_base_id: 目标知识库 ID（Milvus 按 kb_id 隔离），默认 0。
 
     Returns:
         JSON 对象，包含每页解析摘要、总块数与入库结果。
@@ -179,6 +183,7 @@ def index_pdf(
                         "source": Path(file_path).name,
                         "page_width": parsed["page_width"],
                         "page_height": parsed["page_height"],
+                        "kb_id": int(knowledge_base_id),
                     }
                 )
             pages_meta.append(
@@ -219,12 +224,17 @@ def index_pdf(
 
 
 @mcp.tool()
-def search_documents(query: str, top_k: int = 5) -> dict[str, Any]:
+def search_documents(
+    query: str,
+    top_k: int = 5,
+    knowledge_base_id: int = 0,
+) -> dict[str, Any]:
     """基于语义检索从 Milvus 召回与问题最相关的文档片段。
 
     Args:
         query: 用户的复习问题 / 查询文本。
         top_k: 返回结果条数，默认 5。
+        knowledge_base_id: 知识库 ID（>0 时仅在该库内检索），默认 0 检索全部。
 
     Returns:
         JSON 对象，包含 status 与 results 列表。
@@ -234,8 +244,31 @@ def search_documents(query: str, top_k: int = 5) -> dict[str, Any]:
         from services.milvus_store import MilvusStore
 
         query_vector = embedding_service.encode([query])[0]
-        hits = MilvusStore().search(query_vector, top_k=top_k)
+        hits = MilvusStore().search(
+            query_vector,
+            top_k=top_k,
+            kb_id=knowledge_base_id,
+        )
         return {"status": "ok", "results": hits}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": str(exc)}
+
+
+@mcp.tool()
+def delete_knowledge_base(knowledge_base_id: int) -> dict[str, Any]:
+    """删除指定知识库在 Milvus 中的全部向量。
+
+    Args:
+        knowledge_base_id: 知识库 ID。
+
+    Returns:
+        JSON 对象，包含 status 与 deleted 条数。
+    """
+    try:
+        from services.milvus_store import MilvusStore
+
+        deleted = MilvusStore().delete_by_kb(knowledge_base_id)
+        return {"status": "ok", "knowledge_base_id": int(knowledge_base_id), "deleted": deleted}
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": str(exc)}
 

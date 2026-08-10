@@ -125,6 +125,11 @@ $env:DEEPSEEK_API_KEY = "sk-..."
   请求体可带 `sessionId`，问答将自动写入 MySQL（chat_messages）。
 - `POST /api/sessions`：创建会话（`{"userId":1,"knowledgeBaseId":1,"title":"..."}`）。
 - `GET /api/sessions/{id}/messages`：查询会话历史消息。
+- `GET/POST /api/knowledge-bases`：知识库列表 / 创建（`{"courseId":1,"name":"...","description":"..."}`）。
+- `DELETE /api/knowledge-bases/{id}`：删除知识库（MySQL 记录 + Milvus 向量）。
+- `GET /api/knowledge-bases/{id}/documents`：知识库文档列表。
+- `POST /api/knowledge-bases/{id}/documents`：上传 PDF 并入库
+  （multipart：`file`、可选 `startPage`/`endPage`/`useVision`）。
 - `GET /`：图文溯源演示页（静态页面），输入问题 → 查看答案与引用 → 点击引用
   在原始文档页面图片上渲染高亮框。
 - Python 侧 `GET /api/page-image?file=<文档名>&page=<页码>`：页面图片端点，
@@ -155,6 +160,19 @@ Java 网关启动时通过 Flyway 自动执行 `db/migration` 下的迁移脚本
 `MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD`。
 
 种子数据（V2 迁移）：用户（高浩宸/23301148）、课程、知识库与示例文档记录。
+
+## 六、多知识库与文件上传
+
+向量层采用**单集合 + `kb_id` 标量字段 + 检索过滤**实现知识库隔离：
+- 入库时写入 `kb_id`，`search_documents`/`/api/chat` 携带 `knowledgeBaseId` 只召回该库内容；
+- 删除知识库时按 `kb_id` 清理 Milvus 向量并删除 MySQL 记录。
+
+上传链路：前端选文件 → Java 保存到 `REVIEWRAG_UPLOAD_DIR`
+（默认 `D:/ReviewRAG/uploads`，gitignore 忽略）→ 调 MCP `index_pdf`
+（带 `kb_id` 与页码范围/视觉开关）→ Python 解析入库 → 回写文档记录。
+
+相关配置：Spring 上传上限 50MB；Python 端 `DOCUMENTS_DIR` 支持分号分隔多目录
+（页面图片服务按文件名跨目录解析，上传目录需加入其中）。
 
 ## 五、RAG 策略预留
 

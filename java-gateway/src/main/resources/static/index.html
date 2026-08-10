@@ -2,14 +2,23 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <title>ReviewRAG 图文溯源演示</title>
+    <title>ReviewRAG 知识库与溯源演示</title>
     <style>
-        body { font-family: system-ui, sans-serif; margin: 24px; max-width: 1100px; }
+        body { font-family: system-ui, sans-serif; margin: 24px; max-width: 1200px; }
         h2 { margin-bottom: 4px; }
+        .tabs { margin: 16px 0; }
+        .tab { padding: 8px 20px; margin-right: 8px; cursor: pointer; border: 1px solid #ccc; border-radius: 6px; background: #f5f5f5; }
+        .tab.active { background: #4a90d9; color: #fff; border-color: #4a90d9; }
+        .panel { display: none; }
+        .panel.active { display: block; }
         .row { display: flex; gap: 20px; align-items: flex-start; }
         .col { flex: 1; min-width: 0; }
-        textarea { width: 100%; height: 64px; box-sizing: border-box; }
-        button { padding: 8px 18px; margin-top: 8px; }
+        input[type=text], textarea, select { width: 100%; box-sizing: border-box; padding: 6px; }
+        textarea { height: 64px; }
+        button { padding: 8px 18px; margin-top: 8px; cursor: pointer; }
+        .kb-card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 12px 0; }
+        .kb-card h4 { margin: 0 0 6px; }
+        .doc-item { font-size: 13px; color: #444; margin: 2px 0; }
         .answer { white-space: pre-wrap; background: #fafafa; padding: 12px; border-radius: 6px; }
         .citation { cursor: pointer; border: 1px solid #ddd; border-radius: 6px; padding: 8px; margin: 6px 0; }
         .citation:hover { background: #f5f5f5; }
@@ -18,49 +27,176 @@
         #pageImage { display: none; }
         .hl { position: absolute; border: 3px solid rgba(255, 80, 0, 0.85); background: rgba(255, 120, 0, 0.18); pointer-events: none; }
         .meta { color: #666; font-size: 13px; margin-top: 6px; }
+        .upload-form { margin-top: 8px; padding: 8px; background: #fafafa; border-radius: 6px; }
+        .upload-form input[type=number] { width: 80px; }
     </style>
 </head>
 <body>
-<h2>ReviewRAG · 图文溯源演示</h2>
-<p class="meta">输入问题，回答会标注引用 [n]；点击引用可在原文档页面图上查看高亮证据区域。</p>
-<div class="row">
-    <div class="col">
-        <textarea id="q" placeholder="例如：智能体系统设计模式有哪些？"></textarea>
-        <button id="ask">提问</button>
-        <div id="answer"></div>
-        <div id="citations"></div>
+<h2>ReviewRAG · 知识库与图文溯源</h2>
+<div class="tabs">
+    <span class="tab active" data-tab="kb">知识库管理</span>
+    <span class="tab" data-tab="qa">问答溯源</span>
+</div>
+
+<div id="panel-kb" class="panel active">
+    <h3>创建知识库</h3>
+    <div class="row">
+        <div class="col"><input type="text" id="kbName" placeholder="知识库名称（如：操作系统复习）"></div>
+        <div class="col"><input type="text" id="kbDesc" placeholder="描述（可选）"></div>
+        <div><button id="createKb">创建</button></div>
     </div>
-    <div class="col">
-        <div id="pageArea">
-            <img id="pageImage" alt="页面图片">
-            <div id="overlay"></div>
+    <div id="kbList"></div>
+</div>
+
+<div id="panel-qa" class="panel">
+    <div class="row">
+        <div class="col" style="max-width: 260px;">
+            <label class="meta">选择知识库</label>
+            <select id="qaKb"></select>
+            <label class="meta">问题</label>
+            <textarea id="q" placeholder="例如：智能体系统设计模式有哪些？"></textarea>
+            <button id="ask">提问</button>
         </div>
-        <div id="pageInfo" class="meta"></div>
+        <div class="col">
+            <div id="answer"></div>
+            <div id="citations"></div>
+        </div>
+        <div class="col">
+            <div id="pageArea">
+                <img id="pageImage" alt="页面图片">
+                <div id="overlay"></div>
+            </div>
+            <div id="pageInfo" class="meta"></div>
+        </div>
     </div>
 </div>
+
 <script>
+let kbs = [];
+let sessionId = null;
+
 function escapeHtml(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-let sessionId = null;
-async function ensureSession() {
-    if (sessionId) return;
-    const res = await fetch("/api/sessions", {
+
+document.querySelectorAll(".tab").forEach(tab => {
+    tab.onclick = () => {
+        document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById("panel-" + tab.dataset.tab).classList.add("active");
+    };
+});
+
+async function api(path, options) {
+    const res = await fetch(path, options);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    return data;
+}
+
+async function loadKbs() {
+    kbs = await api("/api/knowledge-bases");
+    renderKbs();
+    const sel = document.getElementById("qaKb");
+    sel.innerHTML = kbs.map(k =>
+        "<option value='" + k.id + "'>" + escapeHtml(k.name) + "（" + k.documentCount + " 文档）</option>"
+    ).join("") || "<option value=''>请先创建知识库</option>";
+}
+
+function renderKbs() {
+    const box = document.getElementById("kbList");
+    box.innerHTML = kbs.map(k => `
+        <div class="kb-card">
+            <h4>${escapeHtml(k.name)} <span class="meta">#${k.id} · ${k.documentCount} 文档</span></h4>
+            <div class="meta">${escapeHtml(k.description || "")}</div>
+            <button onclick="deleteKb(${k.id})">删除知识库</button>
+            <div class="upload-form">
+                <input type="file" id="file-${k.id}" accept=".pdf">
+                <label>起始页 <input type="number" id="start-${k.id}" value="1" min="1"></label>
+                <label>结束页 <input type="number" id="end-${k.id}" placeholder="全部"></label>
+                <label><input type="checkbox" id="vision-${k.id}" checked> 视觉识别</label>
+                <button onclick="uploadDoc(${k.id})">上传并入库</button>
+                <span id="status-${k.id}" class="meta"></span>
+            </div>
+            <div id="docs-${k.id}"></div>
+        </div>
+    `).join("") || "<p>还没有知识库，先在上面创建一个。</p>";
+    kbs.forEach(k => renderDocs(k));
+}
+
+async function renderDocs(k) {
+    const docs = await api("/api/knowledge-bases/" + k.id + "/documents");
+    const box = document.getElementById("docs-" + k.id);
+    box.innerHTML = docs.map(d =>
+        "<div class='doc-item'>📄 " + escapeHtml(d.sourceName) +
+        "（" + (d.pageCount || 0) + " 页）</div>"
+    ).join("") || "<div class='meta'>暂无文档</div>";
+}
+
+document.getElementById("createKb").onclick = async () => {
+    const name = document.getElementById("kbName").value.trim();
+    if (!name) return;
+    await api("/api/knowledge-bases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: 1, knowledgeBaseId: 1, title: "演示会话" })
+        body: JSON.stringify({ courseId: 1, name: name, description: document.getElementById("kbDesc").value.trim() })
     });
-    const data = await res.json();
-    if (res.ok && data.id) sessionId = data.id;
+    document.getElementById("kbName").value = "";
+    document.getElementById("kbDesc").value = "";
+    await loadKbs();
+};
+
+async function deleteKb(id) {
+    if (!confirm("确定删除知识库 #" + id + " 及其全部向量？")) return;
+    await api("/api/knowledge-bases/" + id, { method: "DELETE" });
+    await loadKbs();
 }
-async function ask() {
+
+async function uploadDoc(kbId) {
+    const fileInput = document.getElementById("file-" + kbId);
+    if (!fileInput.files.length) return;
+    const status = document.getElementById("status-" + kbId);
+    status.textContent = "解析入库中，请稍候（视觉页较慢）...";
+    const form = new FormData();
+    form.append("file", fileInput.files[0]);
+    const start = document.getElementById("start-" + kbId).value;
+    const end = document.getElementById("end-" + kbId).value;
+    if (start) form.append("startPage", start);
+    if (end) form.append("endPage", end);
+    form.append("useVision", document.getElementById("vision-" + kbId).checked ? "true" : "false");
+    try {
+        const res = await fetch("/api/knowledge-bases/" + kbId + "/documents", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+        status.textContent = "✅ 完成：" + data.pages + " 页 / " + data.chunks + " 块";
+        await loadKbs();
+    } catch (err) {
+        status.textContent = "❌ " + err.message;
+    }
+}
+
+async function ensureSession() {
+    if (sessionId) return;
+    const kbId = document.getElementById("qaKb").value;
+    if (!kbId) return;
+    const data = await api("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: 1, knowledgeBaseId: parseInt(kbId), title: "演示会话" })
+    });
+    sessionId = data.id;
+}
+
+document.getElementById("ask").onclick = async () => {
     const q = document.getElementById("q").value.trim();
-    if (!q) return;
+    const kbId = document.getElementById("qaKb").value;
+    if (!q || !kbId) return;
     await ensureSession();
     const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, topK: 5, sessionId: sessionId })
+        body: JSON.stringify({ question: q, topK: 5, sessionId: sessionId, knowledgeBaseId: parseInt(kbId) })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -81,7 +217,8 @@ async function ask() {
         d.onclick = () => showCitation(c, d);
         box.appendChild(d);
     });
-}
+};
+
 function showCitation(c, el) {
     document.querySelectorAll(".citation").forEach(x => x.classList.remove("active"));
     el.classList.add("active");
@@ -105,10 +242,11 @@ function showCitation(c, el) {
         hl.style.height = ((y1 - y0) * scale) + "px";
         overlay.appendChild(hl);
         document.getElementById("pageInfo").textContent =
-            "页面：" + c.source + " 第" + c.pageNumber + "页（整页高亮，区域级溯源待版面分析接入）";
+            "页面：" + c.source + " 第" + c.pageNumber + "页";
     };
 }
-document.getElementById("ask").onclick = ask;
+
+loadKbs();
 </script>
 </body>
 </html>

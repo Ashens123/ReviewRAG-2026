@@ -44,6 +44,7 @@ class MilvusStore:
         schema.add_field(field_name="source", datatype=DataType.VARCHAR, max_length=512)
         schema.add_field(field_name="page_width", datatype=DataType.FLOAT)
         schema.add_field(field_name="page_height", datatype=DataType.FLOAT)
+        schema.add_field(field_name="kb_id", datatype=DataType.INT64)
 
         index_params = self.client.prepare_index_params()
         index_params.add_index(field_name="embedding", index_type="AUTOINDEX", metric_type="COSINE")
@@ -93,6 +94,7 @@ class MilvusStore:
                     "source": str(entity.get("source", "")),
                     "page_width": float(entity.get("page_width", 0.0)),
                     "page_height": float(entity.get("page_height", 0.0)),
+                    "kb_id": int(entity.get("kb_id", 0)),
                 }
             )
         result = self.client.insert(
@@ -104,11 +106,20 @@ class MilvusStore:
         self.client.flush(self.collection_name)
         return [int(doc_id) for doc_id in result["ids"]]
 
-    def search(self, embedding: list[float], top_k: int = 5) -> list[dict[str, Any]]:
-        """按余弦相似度检索，返回最相关的 top_k 条文档片段。"""
+    def search(
+        self,
+        embedding: list[float],
+        top_k: int = 5,
+        kb_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """按余弦相似度检索；指定 kb_id 时仅在该知识库内检索。"""
+        filter_expr = None
+        if kb_id is not None and kb_id > 0:
+            filter_expr = f"kb_id == {int(kb_id)}"
         hits = self.client.search(
             collection_name=self.collection_name,
             data=[embedding],
+            filter=filter_expr,
             limit=top_k,
             output_fields=[
                 "text_content",
@@ -120,6 +131,7 @@ class MilvusStore:
                 "source",
                 "page_width",
                 "page_height",
+                "kb_id",
             ],
             search_params={"metric_type": "COSINE"},
         )
@@ -127,3 +139,13 @@ class MilvusStore:
             {"distance": float(hit["distance"]), **hit["entity"]}
             for hit in hits[0]
         ]
+
+    def delete_by_kb(self, kb_id: int) -> int:
+        """按知识库 ID 删除该库全部向量，返回删除条数。"""
+        result = self.client.delete(
+            collection_name=self.collection_name,
+            filter=f"kb_id == {int(kb_id)}",
+        )
+        # 落盘确保删除立即可见（与入库一致）
+        self.client.flush(self.collection_name)
+        return int(result.get("delete_count", 0))

@@ -50,14 +50,17 @@ public class NonAgentRagStrategy implements RagStrategy {
     }
 
     @Override
-    public ChatResponse chat(String question, int topK) throws Exception {
+    public ChatResponse chat(String question, int topK, Long knowledgeBaseId) throws Exception {
         ToolCallback searchTool = findSearchTool();
         if (searchTool == null) {
             throw new IllegalStateException(
                     "MCP 工具 search_documents 未注册，请确认 Python MCP Server 已启动。");
         }
 
-        String toolInput = objectMapper.writeValueAsString(Map.of("query", question, "top_k", topK));
+        String toolInput = objectMapper.writeValueAsString(Map.of(
+                "query", question,
+                "top_k", topK,
+                "knowledge_base_id", knowledgeBaseId == null ? 0 : knowledgeBaseId));
         String toolResult = searchTool.call(toolInput);
         JsonNode root = unwrapToolResult(toolResult);
         if (!"ok".equals(root.path("status").asText())) {

@@ -25,8 +25,12 @@ from services.vision import vision_service
 
 # 文本少于该字符数视为图像化页面，触发视觉兜底
 TEXT_ONLY_THRESHOLD = int(os.getenv("PDF_TEXT_ONLY_THRESHOLD", "50"))
-# 文档所在目录（页面图片服务按文件名在此目录内解析）
-DOCUMENTS_DIR = os.getenv("DOCUMENTS_DIR", "D:/ReviewRAG")
+# 文档所在目录（页面图片服务按文件名在这些目录内解析，分号分隔支持多根）
+DOCUMENTS_DIRS = [
+    directory.strip()
+    for directory in os.getenv("DOCUMENTS_DIR", "D:/ReviewRAG").split(";")
+    if directory.strip()
+]
 # 页面图片缓存目录
 PAGE_CACHE_DIR = os.getenv("PAGE_CACHE_DIR", "D:/ReviewRAG/python-mcp-server/.cache/pages")
 # 版面分析输入渲染缩放（像素 = 磅 * ZOOM）
@@ -129,9 +133,14 @@ def render_page_image(
     Returns:
         (图片路径, 页面宽度pt, 页面高度pt)
     """
-    base = Path(DOCUMENTS_DIR).resolve()
-    pdf_path = (base / file_name).resolve()
-    if not pdf_path.is_relative_to(base) or not pdf_path.exists():
+    base_dirs = [Path(directory).resolve() for directory in DOCUMENTS_DIRS]
+    pdf_path = None
+    for base in base_dirs:
+        candidate = (base / file_name).resolve()
+        if candidate.is_relative_to(base) and candidate.exists():
+            pdf_path = candidate
+            break
+    if pdf_path is None:
         raise FileNotFoundError(f"文档不存在或不在允许目录内: {file_name}")
 
     cache_dir = Path(PAGE_CACHE_DIR)
