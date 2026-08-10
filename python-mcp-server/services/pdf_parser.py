@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+from pathlib import Path
 from typing import Any, Iterator
 
 try:
@@ -24,6 +25,10 @@ from services.vision import vision_service
 
 # 文本少于该字符数视为图像化页面，触发视觉兜底
 TEXT_ONLY_THRESHOLD = int(os.getenv("PDF_TEXT_ONLY_THRESHOLD", "50"))
+# 文档所在目录（页面图片服务按文件名在此目录内解析）
+DOCUMENTS_DIR = os.getenv("DOCUMENTS_DIR", "D:/ReviewRAG")
+# 页面图片缓存目录
+PAGE_CACHE_DIR = os.getenv("PAGE_CACHE_DIR", "D:/ReviewRAG/python-mcp-server/.cache/pages")
 
 _LINE_END_RE = re.compile(r"[。！？.!?；;：:]$")
 
@@ -101,6 +106,39 @@ def parse_pdf_range(
     start = max(1, int(start_page))
     for page_number in range(start, end + 1):
         yield parse_pdf_page(file_path, page_number, use_vision=use_vision)
+
+
+def render_page_image(
+    file_name: str,
+    page_number: int,
+    zoom: float = 2.0,
+) -> tuple[str, float, float]:
+    """按文档名与页码渲染（或返回缓存的）页面图片。
+
+    Returns:
+        (图片路径, 页面宽度pt, 页面高度pt)
+    """
+    base = Path(DOCUMENTS_DIR).resolve()
+    pdf_path = (base / file_name).resolve()
+    if not pdf_path.is_relative_to(base) or not pdf_path.exists():
+        raise FileNotFoundError(f"文档不存在或不在允许目录内: {file_name}")
+
+    cache_dir = Path(PAGE_CACHE_DIR)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_file = cache_dir / f"{pdf_path.stem}_p{int(page_number):03d}.png"
+
+    with fitz.open(str(pdf_path)) as doc:
+        page_number = int(page_number)
+        if page_number < 1 or page_number > doc.page_count:
+            raise ValueError(
+                f"页码越界：文档共 {doc.page_count} 页，请求第 {page_number} 页"
+            )
+        page = doc[page_number - 1]
+        width, height = float(page.rect.width), float(page.rect.height)
+        if not cache_file.exists():
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            pix.save(str(cache_file))
+    return str(cache_file), width, height
 
 
 def _render_page_to_png(page: Any) -> str:

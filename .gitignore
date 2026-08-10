@@ -12,6 +12,9 @@ java-gateway/target/
 .keys/
 .m2/
 
+# 页面图片缓存
+python-mcp-server/.cache/
+
 # IDE
 .idea/
 .vscode/

@@ -41,6 +41,7 @@ class MilvusStore:
         schema.add_field(field_name="section", datatype=DataType.VARCHAR, max_length=512)
         schema.add_field(field_name="block_type", datatype=DataType.VARCHAR, max_length=64)
         schema.add_field(field_name="chunk_index", datatype=DataType.INT64)
+        schema.add_field(field_name="source", datatype=DataType.VARCHAR, max_length=512)
 
         index_params = self.client.prepare_index_params()
         index_params.add_index(field_name="embedding", index_type="AUTOINDEX", metric_type="COSINE")
@@ -87,6 +88,7 @@ class MilvusStore:
                     "section": str(entity.get("section", "")),
                     "block_type": str(entity.get("block_type", "text")),
                     "chunk_index": int(entity.get("chunk_index", 0)),
+                    "source": str(entity.get("source", "")),
                 }
             )
         result = self.client.insert(
@@ -111,6 +113,7 @@ class MilvusStore:
                 "section",
                 "block_type",
                 "chunk_index",
+                "source",
             ],
             search_params={"metric_type": "COSINE"},
         )

@@ -29,21 +29,23 @@ def main() -> None:
     # 测试集合使用新 schema（含 section/block_type/chunk_index），先清空重建
     MilvusClient(uri=DEFAULT_MILVUS_URI).drop_collection(DEFAULT_COLLECTION)
     time.sleep(2)  # 等待删除完全生效，避免与重建产生竞态
+    pdf = next(Path(r"D:\ReviewRAG").glob("*.pdf"))
 
     print("== step 1: index_document (mock parse -> embedding -> milvus) ==")
-    indexed = index_document("sample-lecture.pdf", 1)
+    indexed = index_document(str(pdf), 1, use_vision=False)
     print(json.dumps(indexed, ensure_ascii=False))
     assert indexed["status"] == "ok", indexed
     assert indexed["chunks"] >= 2, "should produce multiple semantic chunks"
     doc_ids = indexed["doc_ids"]
 
     print("== step 2: search_documents (query embedding -> milvus search) ==")
-    results = search_documents("MCP 工具链路怎么验证", top_k=3)
+    results = search_documents("大型平台分析与设计", top_k=3)
     print(json.dumps(results, ensure_ascii=False))
     assert results["status"] == "ok", results
     assert len(results["results"]) >= 1, "should retrieve at least one hit"
     hit = results["results"][0]
     assert "section" in hit and "block_type" in hit and "chunk_index" in hit
+    assert "source" in hit
 
     print(
         f"E2E PIPELINE OK (doc_ids={doc_ids}, chunks={indexed['chunks']}, "

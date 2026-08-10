@@ -53,6 +53,7 @@ def main() -> None:
     results = search_documents("智能体系统设计模式有哪些", top_k=3)
     print(json.dumps(results, ensure_ascii=False)[:400])
     assert results["status"] == "ok", results
+    assert "source" in results["results"][0]
 
     print("PDF PIPELINE TEST OK")
 

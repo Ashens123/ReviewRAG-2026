@@ -11,5 +11,9 @@ public record Citation(
         String section,
         String blockType,
         List<Double> boundingBox,
-        Double distance) {
+        Double distance,
+        String source,
+        Double pageWidth,
+        Double pageHeight,
+        String pageImageUrl) {
 }

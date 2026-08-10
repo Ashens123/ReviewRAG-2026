@@ -71,6 +71,8 @@ uvicorn main:app --reload --port 8000
 `MILVUS_URI`（默认 `http://localhost:19530`）、`EMBEDDING_MODEL`（默认 `BAAI/bge-m3`）、
 `EMBEDDING_DEVICE`（默认 `cpu`）。首次调用向量化工具时会自动下载模型，请耐心等待。
 千问视觉服务需要 `DASHSCOPE_API_KEY`（阿里云百炼），通过环境变量提供。
+页面图片服务相关环境变量：`DOCUMENTS_DIR`（文档目录，默认 `D:/ReviewRAG`）、
+`PAGE_CACHE_DIR`（页面图片缓存，默认 `python-mcp-server/.cache/pages`）。
 
 ## 三、启动 Java Gateway
 
@@ -96,10 +98,17 @@ $env:DEEPSEEK_API_KEY = "sk-..."
 - `GET /api/ping`：健康检查（服务状态与时间戳）。
 - `POST /api/chat`：RAG 问答，请求体 `{"question": "问题", "topK": 5}`，
   返回 `answer`（DeepSeek 生成，带 [n] 引用标注）与 `citations`
-  （含页码、章节、区块类型、边界框等溯源元数据）。
+  （含页码、章节、区块类型、边界框、来源文档、页面尺寸与 `pageImageUrl` 等溯源元数据）。
+- `GET /`：图文溯源演示页（静态页面），输入问题 → 查看答案与引用 → 点击引用
+  在原始文档页面图片上渲染高亮框。
+- Python 侧 `GET /api/page-image?file=<文档名>&page=<页码>`：页面图片端点，
+  响应头携带页面尺寸（pt），供前端坐标换算。
 
 已验证：DeepSeek API 支持 token 级 `logprobs` 返回，为“基于置信度估计的安全拒答”
 创新点提供 API 基础（验证探针结果记录于项目文档）。
+
+说明：入库切片带 `source`（来源文档名）字段，Java 网关通过
+`reviewrag.python-base-url`（默认 `http://localhost:8000`）拼接页面图片地址。
 
 ## 四、后续规划
 

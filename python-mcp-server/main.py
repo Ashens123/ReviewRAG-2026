@@ -11,10 +11,12 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
 from mcp.server.fastmcp import FastMCP
 
 # ---------------------------------------------------------------------------
@@ -102,6 +104,7 @@ def index_document(
                 "section": chunk["section"],
                 "block_type": chunk["block_type"],
                 "chunk_index": chunk["chunk_index"],
+                "source": Path(file_path).name,
             }
             for vector, chunk in zip(vectors, chunks)
         ]
@@ -169,6 +172,7 @@ def index_pdf(
                         "section": chunk["section"],
                         "block_type": chunk["block_type"],
                         "chunk_index": chunk["chunk_index"],
+                        "source": Path(file_path).name,
                     }
                 )
             pages_meta.append(
@@ -260,6 +264,22 @@ app = FastAPI(
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "python-mcp-server"}
+
+
+@app.get("/api/page-image", response_model=None)
+def page_image(file: str, page: int = 1) -> FileResponse | JSONResponse:
+    """按文档名与页码返回页面图片（响应头携带页面尺寸，单位 pt）。"""
+    try:
+        from services.pdf_parser import render_page_image
+
+        image_path, width, height = render_page_image(file, page)
+        return FileResponse(
+            image_path,
+            media_type="image/png",
+            headers={"X-Page-Width": str(width), "X-Page-Height": str(height)},
+        )
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"error": str(exc)}, status_code=404)
 
 
 # 将 FastMCP 以 SSE 传输协议挂载到 FastAPI：

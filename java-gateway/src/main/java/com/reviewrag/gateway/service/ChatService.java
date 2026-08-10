@@ -5,10 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.reviewrag.gateway.dto.ChatResponse;
 import com.reviewrag.gateway.dto.Citation;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.stereotype.Service;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,14 +33,17 @@ public class ChatService {
     private final ChatClient chatClient;
     private final ToolCallbackProvider toolCallbackProvider;
     private final ObjectMapper objectMapper;
+    private final String pythonBaseUrl;
 
     public ChatService(
             ChatClient.Builder builder,
             ToolCallbackProvider toolCallbackProvider,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            @Value("${reviewrag.python-base-url:http://localhost:8000}") String pythonBaseUrl) {
         this.chatClient = builder.build();
         this.toolCallbackProvider = toolCallbackProvider;
         this.objectMapper = objectMapper;
+        this.pythonBaseUrl = pythonBaseUrl;
     }
 
     public ChatResponse chat(String question, int topK) throws Exception {
@@ -67,10 +73,25 @@ public class ChatService {
                 boundingBox.add(value.asDouble());
             }
             double distance = item.path("distance").asDouble();
+            String source = item.path("source").asText();
+            double pageWidth = 0.0;
+            double pageHeight = 0.0;
+            if (boundingBox.size() >= 4) {
+                pageWidth = boundingBox.get(2) - boundingBox.get(0);
+                pageHeight = boundingBox.get(3) - boundingBox.get(1);
+            }
+            String pageImageUrl = pythonBaseUrl + "/api/page-image?file="
+                    + URLEncoder.encode(source, StandardCharsets.UTF_8)
+                    + "&page=" + page;
 
-            citations.add(new Citation(text, page, section, blockType, boundingBox, distance));
+            citations.add(new Citation(
+                    text, page, section, blockType, boundingBox, distance,
+                    source, pageWidth, pageHeight, pageImageUrl));
             materials.append("[").append(index++).append("] ")
                     .append("(第").append(page).append("页");
+            if (!source.isEmpty()) {
+                materials.append("，来源：").append(source);
+            }
             if (!section.isEmpty()) {
                 materials.append("，章节：").append(section);
             }

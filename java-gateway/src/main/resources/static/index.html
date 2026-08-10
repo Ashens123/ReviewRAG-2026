@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>ReviewRAG 图文溯源演示</title>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 24px; max-width: 1100px; }
+        h2 { margin-bottom: 4px; }
+        .row { display: flex; gap: 20px; align-items: flex-start; }
+        .col { flex: 1; min-width: 0; }
+        textarea { width: 100%; height: 64px; box-sizing: border-box; }
+        button { padding: 8px 18px; margin-top: 8px; }
+        .answer { white-space: pre-wrap; background: #fafafa; padding: 12px; border-radius: 6px; }
+        .citation { cursor: pointer; border: 1px solid #ddd; border-radius: 6px; padding: 8px; margin: 6px 0; }
+        .citation:hover { background: #f5f5f5; }
+        .citation.active { background: #eef4ff; border-color: #4a90d9; }
+        #pageArea { position: relative; overflow: auto; max-height: 70vh; border: 1px solid #ddd; }
+        #pageImage { display: none; }
+        .hl { position: absolute; border: 3px solid rgba(255, 80, 0, 0.85); background: rgba(255, 120, 0, 0.18); pointer-events: none; }
+        .meta { color: #666; font-size: 13px; margin-top: 6px; }
+    </style>
+</head>
+<body>
+<h2>ReviewRAG · 图文溯源演示</h2>
+<p class="meta">输入问题，回答会标注引用 [n]；点击引用可在原文档页面图上查看高亮证据区域。</p>
+<div class="row">
+    <div class="col">
+        <textarea id="q" placeholder="例如：智能体系统设计模式有哪些？"></textarea>
+        <button id="ask">提问</button>
+        <div id="answer"></div>
+        <div id="citations"></div>
+    </div>
+    <div class="col">
+        <div id="pageArea">
+            <img id="pageImage" alt="页面图片">
+            <div id="overlay"></div>
+        </div>
+        <div id="pageInfo" class="meta"></div>
+    </div>
+</div>
+<script>
+function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+async function ask() {
+    const q = document.getElementById("q").value.trim();
+    if (!q) return;
+    const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q, topK: 5 })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+        document.getElementById("answer").innerHTML = "<p>错误：" + escapeHtml(data.error || res.status) + "</p>";
+        return;
+    }
+    document.getElementById("answer").innerHTML =
+        "<h3>回答</h3><pre class=\"answer\">" + escapeHtml(data.answer) + "</pre>";
+    const box = document.getElementById("citations");
+    box.innerHTML = "<h3>引用（点击查看原文高亮）</h3>";
+    data.citations.forEach((c, i) => {
+        const d = document.createElement("div");
+        d.className = "citation";
+        d.textContent = "[" + (i + 1) + "] 第" + c.pageNumber + "页 · "
+            + (c.section || "-") + " · " + (c.blockType || "-")
+            + " · 相似度 " + c.distance.toFixed(3);
+        d.onclick = () => showCitation(c, d);
+        box.appendChild(d);
+    });
+}
+function showCitation(c, el) {
+    document.querySelectorAll(".citation").forEach(x => x.classList.remove("active"));
+    el.classList.add("active");
+    const img = document.getElementById("pageImage");
+    img.style.display = "block";
+    img.src = c.pageImageUrl;
+    img.onload = () => {
+        const w = c.pageWidth || (c.boundingBox[2] - c.boundingBox[0]);
+        const h = c.pageHeight || (c.boundingBox[3] - c.boundingBox[1]);
+        const scale = img.naturalWidth / w;
+        img.style.width = img.naturalWidth + "px";
+        const overlay = document.getElementById("overlay");
+        overlay.innerHTML = "";
+        const hl = document.createElement("div");
+        hl.className = "hl";
+        const x0 = c.boundingBox[0], y0 = c.boundingBox[1];
+        const x1 = c.boundingBox[2], y1 = c.boundingBox[3];
+        hl.style.left = (x0 * scale) + "px";
+        hl.style.top = (y0 * scale) + "px";
+        hl.style.width = ((x1 - x0) * scale) + "px";
+        hl.style.height = ((y1 - y0) * scale) + "px";
+        overlay.appendChild(hl);
+        document.getElementById("pageInfo").textContent =
+            "页面：" + c.source + " 第" + c.pageNumber + "页（整页高亮，区域级溯源待版面分析接入）";
+    };
+}
+document.getElementById("ask").onclick = ask;
+</script>
+</body>
+</html>
