@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -32,12 +31,17 @@ mcp = FastMCP(
 
 
 @mcp.tool()
-def parse_document(file_path: str, page_number: int = 1) -> dict[str, Any]:
-    """Mock 文档解析：将指定文档的某一页解析为结构化 JSON。
+def parse_document(
+    file_path: str,
+    page_number: int = 1,
+    use_vision: bool = False,
+) -> dict[str, Any]:
+    """解析 PDF 文档的指定页（真实解析：文本层 + 可选千问视觉兜底）。
 
     Args:
-        file_path: 待解析文档的本地路径（Mock 阶段仅用于生成示例内容）。
+        file_path: PDF 文件路径。
         page_number: 需要解析的页码，默认 1。
+        use_vision: 文本过少时是否调用千问视觉模型（默认 False，避免意外费用）。
 
     Returns:
         JSON 对象，严格包含三个字段：
@@ -45,46 +49,48 @@ def parse_document(file_path: str, page_number: int = 1) -> dict[str, Any]:
         - page_number: 整型页码；
         - bounding_box: [x_min, y_min, x_max, y_max] 浮点数数组。
     """
-    file_name = Path(file_path).name if file_path else "unknown.pdf"
+    from services.pdf_parser import parse_pdf_page
 
-    # TODO(phase-2): 替换为真实解析管线（PyMuPDF / OCR / 版面分析）。
-    markdown_content = (
-        f"# 第 {page_number} 页解析结果（Mock）\n\n"
-        f"> 文档：{file_name}\n\n"
-        "- 这是由 `parse_document` 生成的模拟文本内容，用于验证 MCP 工具链路。\n"
-        "- 后续将替换为真实解析出的 Markdown 文本与版面信息。"
-    )
-
+    parsed = parse_pdf_page(file_path, page_number, use_vision=use_vision)
     return {
-        "text_content": markdown_content,
-        "page_number": int(page_number),
-        "bounding_box": [10.0, 20.5, 595.0, 841.5],  # [x_min, y_min, x_max, y_max]
+        "text_content": parsed["text_content"],
+        "page_number": parsed["page_number"],
+        "bounding_box": parsed["bounding_box"],
     }
 
 
 @mcp.tool()
-def index_document(file_path: str, page_number: int = 1) -> dict[str, Any]:
-    """解析文档、语义分块并写入 Milvus 向量库（解析 → 分块 → 向量化 → 入库）。
+def index_document(
+    file_path: str,
+    page_number: int = 1,
+    use_vision: bool = True,
+) -> dict[str, Any]:
+    """解析 PDF 单页、语义分块并写入 Milvus（解析 → 分块 → 向量化 → 入库）。
 
     Args:
-        file_path: 待解析文档的本地路径。
+        file_path: PDF 文件路径。
         page_number: 需要解析的页码，默认 1。
+        use_vision: 文本过少时是否调用千问视觉模型，默认 True。
 
     Returns:
         JSON 对象，包含 status、doc_ids、chunks 与 collection 等入库结果信息。
     """
     try:
-        parsed = parse_document(file_path, page_number)
-
         from services.chunker import chunk_markdown
         from services.embedding import embedding_service
         from services.milvus_store import MilvusStore
+        from services.pdf_parser import parse_pdf_page
+
+        parsed = parse_pdf_page(file_path, page_number, use_vision=use_vision)
 
         chunks = chunk_markdown(
             parsed["text_content"],
             page_number=parsed["page_number"],
             bounding_box=parsed["bounding_box"],
         )
+        for chunk in chunks:
+            if chunk["section"] == "未知章节":
+                chunk["section"] = parsed["section"]
         vectors = embedding_service.encode([chunk["text"] for chunk in chunks])
         store = MilvusStore()
         entities = [
@@ -106,6 +112,91 @@ def index_document(file_path: str, page_number: int = 1) -> dict[str, Any]:
             "chunks": len(doc_ids),
             "collection": store.collection_name,
             "page_number": parsed["page_number"],
+            "source": parsed["source"],
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "error", "message": str(exc)}
+
+
+@mcp.tool()
+def index_pdf(
+    file_path: str,
+    start_page: int = 1,
+    end_page: int | None = None,
+    use_vision: bool = True,
+) -> dict[str, Any]:
+    """批量解析并入库 PDF 的连续页（解析 → 分块 → 向量化 → 批量入库）。
+
+    Args:
+        file_path: PDF 文件路径。
+        start_page: 起始页码，默认 1。
+        end_page: 结束页码，默认到文档末尾。
+        use_vision: 图像化页面是否调用千问视觉模型，默认 True。
+            注意：启用视觉时每页一次 API 调用（按量付费），请按需限定页码范围。
+
+    Returns:
+        JSON 对象，包含每页解析摘要、总块数与入库结果。
+    """
+    try:
+        from services.chunker import chunk_markdown
+        from services.embedding import embedding_service
+        from services.milvus_store import MilvusStore
+        from services.pdf_parser import parse_pdf_range
+
+        pages_meta = []
+        entities = []
+        total_chunks = 0
+        for parsed in parse_pdf_range(
+            file_path,
+            start_page,
+            end_page,
+            use_vision=use_vision,
+        ):
+            chunks = chunk_markdown(
+                parsed["text_content"],
+                page_number=parsed["page_number"],
+                bounding_box=parsed["bounding_box"],
+            )
+            for chunk in chunks:
+                if chunk["section"] == "未知章节":
+                    chunk["section"] = parsed["section"]
+                entities.append(
+                    {
+                        "embedding": None,
+                        "text_content": chunk["text"],
+                        "page_number": chunk["page_number"],
+                        "bounding_box": chunk["bounding_box"],
+                        "section": chunk["section"],
+                        "block_type": chunk["block_type"],
+                        "chunk_index": chunk["chunk_index"],
+                    }
+                )
+            pages_meta.append(
+                {
+                    "page": parsed["page_number"],
+                    "chunks": len(chunks),
+                    "source": parsed["source"],
+                }
+            )
+            total_chunks += len(chunks)
+
+        if not entities:
+            return {"status": "ok", "pages": pages_meta, "total_chunks": 0}
+
+        vectors = embedding_service.encode(
+            [entity["text_content"] for entity in entities]
+        )
+        for entity, vector in zip(entities, vectors):
+            entity["embedding"] = vector
+
+        store = MilvusStore()
+        doc_ids = store.insert_batch(entities)
+        return {
+            "status": "ok",
+            "pages": pages_meta,
+            "total_chunks": total_chunks,
+            "doc_ids": doc_ids,
+            "collection": store.collection_name,
         }
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "message": str(exc)}

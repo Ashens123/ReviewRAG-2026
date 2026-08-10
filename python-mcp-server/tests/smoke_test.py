@@ -19,12 +19,12 @@ def test_health() -> None:
 
 
 def test_parse_document_schema() -> None:
-    result = parse_document("demo.pdf", 2)
+    pdf = next(Path(r"D:\ReviewRAG").glob("*.pdf"))
+    result = parse_document(str(pdf), 1, use_vision=False)
 
     assert set(result.keys()) == {"text_content", "page_number", "bounding_box"}
     assert isinstance(result["page_number"], int)
     assert isinstance(result["text_content"], str)
-    assert result["text_content"].startswith("# ")
 
     box = result["bounding_box"]
     assert len(box) == 4

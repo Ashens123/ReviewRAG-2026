@@ -58,8 +58,11 @@ uvicorn main:app --reload --port 8000
 - MCP（SSE）端点：http://localhost:8000/mcp/sse
 - 已注册工具 `parse_document`（Mock），返回 JSON 三字段：
   `text_content`（Markdown）、`page_number`（整型）、`bounding_box`（`[x_min, y_min, x_max, y_max]` 浮点数组）。
+- 真实解析：`parse_document` 现基于 PyMuPDF 提取文本层，文本过少时可开启 `use_vision=True`
+  调用千问视觉生成 Markdown 描述（按量付费）。
 - 已注册工具 `index_document`：文档解析 → 语义分块 → FlagEmbedding 向量化 → 写入 Milvus
   （集合 `review_documents`，记录页码/章节/区块类型/边界框等元数据）。
+- 已注册工具 `index_pdf`：批量解析 PDF 连续页并入库，支持 `start_page`/`end_page`/`use_vision` 参数。
 - 已注册工具 `search_documents`：语义检索，从 Milvus 召回与问题最相关的文档片段。
 - 已注册工具 `describe_image`：调用千问视觉模型（qwen3.7-plus）描述图片内容，供多模态入库使用。
 - 端到端链路测试：`python tests/e2e_pipeline_test.py`（自动使用轻量模型与独立测试集合，需 Milvus 已启动）。
