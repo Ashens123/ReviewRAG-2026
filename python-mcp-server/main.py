@@ -104,6 +104,8 @@ def index_document(
                 "block_type": chunk["block_type"],
                 "chunk_index": chunk["chunk_index"],
                 "source": Path(file_path).name,
+                "page_width": parsed["page_width"],
+                "page_height": parsed["page_height"],
             }
             for vector, chunk in zip(vectors, chunks)
         ]
@@ -171,6 +173,8 @@ def index_pdf(
                         "block_type": chunk["block_type"],
                         "chunk_index": chunk["chunk_index"],
                         "source": Path(file_path).name,
+                        "page_width": parsed["page_width"],
+                        "page_height": parsed["page_height"],
                     }
                 )
             pages_meta.append(

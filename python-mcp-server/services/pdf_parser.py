@@ -102,6 +102,8 @@ def parse_pdf_page(
         "text_content": content,
         "page_number": page_number,
         "bounding_box": [0.0, 0.0, float(rect.width), float(rect.height)],
+        "page_width": float(rect.width),
+        "page_height": float(rect.height),
         "section": section,
         "block_type": "page",
         "source": source,

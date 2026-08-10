@@ -112,6 +112,22 @@ $env:DEEPSEEK_API_KEY = "sk-..."
 引用已按页去重（每页保留相似度最高的一条，总数封顶 5 条）；文本页高亮为区域级
 边界框（PyMuPDF 文本块合并），图像页暂为整页高亮（待 PP-StructureV3 接入）。
 
+## 四、MySQL 建模（Flyway 自动迁移）
+
+Java 网关启动时通过 Flyway 自动执行 `db/migration` 下的迁移脚本，当前版本 V1 包含：
+
+| 表 | 说明 |
+| --- | --- |
+| `users` | 用户（学号唯一） |
+| `courses` | 课程 |
+| `knowledge_bases` | 知识库（归属课程） |
+| `documents` | 文档（`source_name` 对应 Milvus source） |
+| `document_chunks` | 切片映射（Milvus doc_id + 页码/章节/区块/bbox，供溯源） |
+| `chat_sessions` / `chat_messages` | 会话与消息（引用 JSON 落库） |
+
+数据源配置（默认连接本机 3307 的 `review_rag` 库，可通过环境变量覆盖）：
+`MYSQL_URL`、`MYSQL_USERNAME`、`MYSQL_PASSWORD`。
+
 ## 四、后续规划
 
 1. Python 算力层：真实文档解析 → FlagEmbedding 向量化 → 写入 / 检索 Milvus。

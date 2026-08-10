@@ -75,9 +75,10 @@ public class ChatService {
             }
             double distance = item.path("distance").asDouble();
             String source = item.path("source").asText();
-            double pageWidth = 0.0;
-            double pageHeight = 0.0;
-            if (boundingBox.size() >= 4) {
+            // 页面尺寸来自入库元数据；老数据缺失时退回区块尺寸
+            double pageWidth = item.path("page_width").asDouble();
+            double pageHeight = item.path("page_height").asDouble();
+            if (pageWidth <= 0 && boundingBox.size() >= 4) {
                 pageWidth = boundingBox.get(2) - boundingBox.get(0);
                 pageHeight = boundingBox.get(3) - boundingBox.get(1);
             }

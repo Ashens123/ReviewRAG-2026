@@ -10,6 +10,15 @@ spring:
   application:
     name: java-gateway
 
+  datasource:
+    url: ${MYSQL_URL:jdbc:mysql://localhost:3307/review_rag?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${MYSQL_USERNAME:review}
+    password: ${MYSQL_PASSWORD:ReviewRag@2026}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  flyway:
+    enabled: true
+
   ai:
     # ---- 大模型接入（DeepSeek，OpenAI 兼容接口）----
     # 未设置 DEEPSEEK_API_KEY 时使用占位 Key，保证服务可以正常启动；
